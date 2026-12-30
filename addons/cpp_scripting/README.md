@@ -1,0 +1,41 @@
+# C++ Scripting v0.1
+
+A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
+
+## Try it in a blank project
+
+1. Extract the ZIP beside project.godot. Confirm the path is **addons/cpp_scripting/plugin.cfg**. Keep the complete folder, including hidden files.
+2. Use an official single-precision Godot 4.5 or newer 4.x editor on Windows or Linux x86_64. Open **Project → Project Settings → Plugins** and enable **C++ Scripting**.
+3. Choose **Project → Tools → Set Up C++…**. Click **Set Up & Build** in a project you trust. This allows downloads, compilation, a headless Godot verification process and native code loading. Closing the dialog leaves setup running. Reopen it to see progress or cancel.
+4. When the dialog says **Ready**, create a scene with a Node root, add **CppHello** as a child, and press **F6**. Save the scene if prompted. Look for **Hello from C++!** in Output. If prompted to reopen, restart the editor first.
+5. Edit the string in native_game/src/cpp_hello.cpp. Stop the game, return to **Set Up C++…**, choose **Build & Verify**, then restart Godot to ensure the updated library is in use.
+
+The first build compiles the bindings. Later builds reuse object files. The tool does not change your current scene. Attaching C++ to an existing node and generating classes are later milestones.
+
+## Requirements and downloads
+
+- **Windows x86_64** uses an existing MinGW-w64 g++ toolchain and Python on PATH where available. If missing, setup fetches portable LLVM-MinGW UCRT 20250319 and CPython 3.12.10. Allow 1.5 GB of free space and a short project path. No Visual Studio installation or system PATH change is required. If an old Python is detected, select a compatible interpreter under Tool paths.
+- **Linux x86_64** requires an existing Python 3.9+ and GCC toolchain with g++, gcc, ar and a working C++17 linker. The addon does not modify system packages.
+- Both use the pinned SCons 4.9.1 wheel and official godot-cpp 4.5 stable source. The worker verifies downloaded archives against packages.json before extraction. Downloads use python.org, files.pythonhosted.org, GitHub and GitHub's release and source hosts. No third-party toolchain is bundled. Retain upstream notices when distributing any of their components.
+- **Tool paths** accepts a full path to Python and a compiler bin folder. These choices are local to this project. Only use trusted executables, build files, dependency directories and caches.
+- **Offline** uses the existing tool cache. Click **Open cache** for the location. To provision a fresh machine, copy the archives from a successful setup into the same cache location. Keep the original filenames for Python, LLVM-MinGW and SCons. Name the godot-cpp archive godot-cpp-e83fd0904c13356ed1d4c3d09f8bb9132bdc6b77.zip. The URLs and hashes are in packages.json. Linux needs only the bindings archive and SCons wheel.
+- To repair the cache, close Godot, move the affected package folder and archive aside, and rerun online. To recover a damaged SDK, move native_game/godot-cpp aside first. Setup never resets your existing project sources. If a pinned checksum changes, inspect the upstream package before changing any pin.
+
+## Build ownership and recovery
+
+A fresh setup prepares a temporary project inside the project root. It publishes native_game only after the compiled node passes a separate Godot load and method-call test. The editor then discovers game.gdextension through its own scan. Rebuilding an existing starter compiles into .staging and replaces the debug library after verification. Stop running games before building. Avoid concurrent builds in the same project. Cancelling during a download may take until the current network read finishes.
+
+**Open source** opens the game folder. Its README explains the standard command-line build and how to extend the trimmed binding profile. Disable the plugin before deleting addons/cpp_scripting. Keep native_game and rebuild if needed. An unrelated native_game folder or modified descriptor is left for a manual build. A changed entry point, removed CppHello or missing greet() also calls for a manual build.
+
+The last part of the compiler output is shown in the dialog. Find the full output.log under the cache's jobs folder. If compilation fails, fix the first compiler error and rerun. On Windows, close other editors and running games if the DLL is locked. First setup needs network access unless the cache has been provisioned. macOS, ARM, double-precision builds, MSVC setup and export automation are outside this version.
+
+## Developer checks
+
+From this addon directory, run the following with Python 3.9+.
+
+```sh
+python -B tests/test_setup.py
+python tests/smoke.py --godot "/absolute/path/to/Godot"
+```
+
+The second command runs a real build in a temporary project. It downloads prerequisites unless you append --cache followed by a populated cache directory. It exercises the setup button, disables and reenables the plugin, then deletes the temporary addon and runs a separate game process. See TESTING.md for results and limitations.

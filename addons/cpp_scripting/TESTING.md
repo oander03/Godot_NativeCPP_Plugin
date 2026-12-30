@@ -1,0 +1,29 @@
+# v0.1 implementation notes
+
+## Scope and decisions
+
+- The addon installs from a ZIP. It exposes one setup dialog in Project → Tools. It needs no compiler to display the setup screen.
+- The binding API is pinned to godot-4.5-stable. This keeps an older API target for newer Godot 4.x editors. The template uses the upstream SConstruct and a small class profile for the starter node.
+- The optional worker installs prerequisites and checks the result. It is absent from the native project's build chain. SDK sources live under native_game/godot-cpp with a .gdignore file. The shared cache stores verified downloads and tools. Each project builds its own objects.
+- The staged check runs with the current Godot executable in a temporary project. The main editor uses its filesystem scan to persist library discovery for subsequent game processes. Direct manual loading in the editor raced the scan during development and was removed.
+- A rebuild preserves source edits and replaces the debug binary only after the staged check. Restart after rebuilding. No promise of hot reload or runtime state migration. Code generation for other classes, scene conversion, custom editing and export automation are future work.
+
+## Checks performed
+
+| Check | Result |
+|---|---|
+| Linux x86_64, official Godot 4.5 and 4.8 | Headless editor setup, CppHello registration, plugin disable and reenable, and saved scene launch without the addon all worked. |
+| Online installer and offline cache | Real godot-cpp and SCons download, SHA-256 verification, offline rebuild, paths with spaces and Unicode passed. |
+| Command line without the addon | Built Linux template_debug and template_release with SCons 4.9.1. Ran the debug library. No exported player tested. |
+| Edit and rebuild | An unchanged build reused objects. A new greeting appeared in the verification process. |
+| Failed builds | A deliberate C++ compile error and missing class registration each left the installed binary byte-for-byte intact. Cancelling a live build removed the temporary project. |
+| Safety checks | All nine Linux unit tests passed, including checksum, archive traversal, symlink, existing folder and API mismatch cases. |
+| Windows x86_64 | Downloaded, hashed and unpacked the Python and LLVM-MinGW packages. Cross-compiled a debug DLL with the Linux-hosted LLVM-MinGW 20250319 UCRT toolchain and checked native_game_init and its DLL imports. The Linux cross-build used an alias for the archiver name expected by godot-cpp. The Windows-hosted toolchain uses the native MinGW branch with ar.exe. Windows installation, execution and locked DLL behavior still need a Windows test. |
+
+## Known headless issue
+
+Immediate headless editor shutdown after discovering a GDExtension sometimes aborted here, including with the addon absent. This matches [Godot issue 111048](https://github.com/godotengine/godot/issues/111048). Allow the editor to finish loading its extension documentation before closing it. The test driver waits eight seconds following initial registration. The installer uses a separate headless **game** process for its native check, without the editor import-and-quit flags.
+
+## Manual Windows check
+
+Use a blank project at a short path. Enable C++ Scripting. Open the setup dialog and run the default action. Check the log for the selected Python and compiler, wait for Ready and run a scene with a CppHello child. Confirm the greeting. Close Godot, reopen and run again. Edit the greeting and build again. Check that a syntax error leaves the working DLL usable. Disable the addon and rerun the scene. Keep the worker log if any step fails.

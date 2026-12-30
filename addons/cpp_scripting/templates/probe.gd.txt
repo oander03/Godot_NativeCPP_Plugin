@@ -1,0 +1,23 @@
+extends SceneTree
+
+func _initialize() -> void:
+	var path := "res://native_game/game.gdextension"
+	if not GDExtensionManager.is_extension_loaded(path):
+		if GDExtensionManager.load_extension(path) != GDExtensionManager.LOAD_STATUS_OK:
+			push_error("Godot could not load the staged library.")
+			quit(2)
+			return
+	if not ClassDB.can_instantiate(&"CppHello"):
+		push_error("CppHello was not registered.")
+		quit(3)
+		return
+	var node := ClassDB.instantiate(&"CppHello") as Node
+	if not node or not node.has_method(&"greet") or not node.call(&"greet") is String:
+		push_error("Expected a CppHello Node with greet() returning a String.")
+		if node:
+			node.free()
+		quit(4)
+		return
+	print("CPP_SETUP_OK ", node.call(&"greet"))
+	node.free()
+	quit(0)

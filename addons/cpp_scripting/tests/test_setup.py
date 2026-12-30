@@ -1,0 +1,89 @@
+"""Offline safety checks. Run with Python 3.9 or newer."""
+from pathlib import Path
+from types import SimpleNamespace
+import io
+import os
+import stat
+import sys
+import tempfile
+import unittest
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import setup as installer
+
+
+class SetupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.zip = self.root / "test.zip"
+        self.stage = self.root / "stage"
+        self.stage.mkdir()
+        self.opt = SimpleNamespace(job=self.root, cache=self.root, offline=True, project=self.root)
+        self.job = installer.Job(self.opt, io.StringIO())
+        (self.root / "project.godot").write_text("config_version=5\n")
+
+    def test_traversal(self):
+        for name in ["../escape", "sub/../../escape", "C:/escape", "/escape", "..\\escape"]:
+            with self.subTest(name=name):
+                with zipfile.ZipFile(self.zip, "w") as z:
+                    z.writestr(name, b"x")
+                with self.assertRaises(ValueError):
+                    installer.extract(self.zip, self.stage, self.job.check)
+        self.assertFalse((self.root / "escape").exists())
+
+    def test_symlink_archive(self):
+        entry = zipfile.ZipInfo("file")
+        entry.external_attr = (stat.S_IFLNK | 0o777) << 16
+        with zipfile.ZipFile(self.zip, "w") as z:
+            z.writestr(entry, "../outside")
+        with self.assertRaises(ValueError):
+            installer.extract(self.zip, self.stage, self.job.check)
+
+    def test_normal_archive(self):
+        with zipfile.ZipFile(self.zip, "w") as z:
+            z.writestr("sub/LICENSE", b"ok")
+        installer.extract(self.zip, self.stage, self.job.check)
+        self.assertEqual((self.stage / "sub/LICENSE").read_bytes(), b"ok")
+
+    def test_offline_missing(self):
+        with self.assertRaises(FileNotFoundError):
+            self.job.archive("sdk")
+
+    def test_bad_checksum(self):
+        (self.root / (installer.PACKAGES["sdk"]["folder"] + ".zip")).write_bytes(b"corrupt")
+        with self.assertRaisesRegex(ValueError, "Checksum"):
+            self.job.archive("sdk")
+
+    def test_cancel_before_process(self):
+        (self.root / "cancel").touch()
+        with self.assertRaises(InterruptedError):
+            self.job.run(["never-start-this"], self.root)
+
+    def test_unknown_project(self):
+        dest = self.root / "native_game"
+        dest.mkdir()
+        (dest / "SConstruct").write_text("keep")
+        with self.assertRaisesRegex(ValueError, "Existing"):
+            self.job.execute()
+        self.assertEqual((dest / "SConstruct").read_text(), "keep")
+
+    @unittest.skipIf(os.name == "nt", "Creating Windows symlinks needs extra privileges")
+    def test_linked_destination(self):
+        (self.root / "native_game").symlink_to(self.stage, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "linked"):
+            self.job.execute()
+
+    def test_api_mismatch(self):
+        sdk = self.stage / "godot-cpp"
+        (sdk / "gdextension").mkdir(parents=True)
+        (sdk / "SConstruct").touch()
+        (sdk / "gdextension/extension_api.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "API mismatch"):
+            self.job.build(self.stage)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

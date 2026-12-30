@@ -1,0 +1,381 @@
+@tool
+extends EditorPlugin
+
+const MENU := "Set Up C++…"
+const BASE := "res://addons/cpp_scripting/"
+const EXT := "res://native_game/game.gdextension"
+const CACHE_KEY := "cpp_scripting_v01"
+
+var window: AcceptDialog
+var summary: Label
+var status: Label
+var output: TextEdit
+var progress: ProgressBar
+var start: Button
+var cancel: Button
+var offline: CheckBox
+var custom_bin: LineEdit
+var custom_python: LineEdit
+var request: HTTPRequest
+var packages: Dictionary
+var cache: String
+var job := ""
+var python := ""
+var pid := -1
+var busy := false
+var was_loaded := false
+var scanning := false
+var scan_started := false
+var elapsed := 0.0
+var timer := 0.0
+var last_size := -1
+var downloading := false
+var stopping := false
+
+
+func _enter_tree() -> void:
+	packages = JSON.parse_string(FileAccess.get_file_as_string(BASE + "packages.json"))
+	cache = OS.get_cache_dir().path_join("godot-cpp-setup/0.1")
+	request = HTTPRequest.new()
+	request.use_threads = true
+	request.timeout = 150.0
+	request.body_size_limit = 16000000
+	add_child(request)
+	request.request_completed.connect(_download_done)
+	_create_window()
+	add_tool_menu_item(MENU, _open)
+	set_process(false)
+
+
+func _exit_tree() -> void:
+	remove_tool_menu_item(MENU)
+	if busy:
+		_cancel()
+	set_process(false)
+	request.cancel_request()
+	request.queue_free()
+	window.queue_free()
+
+
+func _label(parent: Control, value: String) -> Label:
+	var line := Label.new()
+	line.text = value
+	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	parent.add_child(line)
+	return line
+
+
+func _path_field(parent: Control, hint: String, key: String) -> LineEdit:
+	var field := LineEdit.new()
+	field.placeholder_text = hint
+	field.text = EditorInterface.get_editor_settings().get_project_metadata(CACHE_KEY, key, "")
+	parent.add_child(field)
+	return field
+
+
+func _create_window() -> void:
+	window = AcceptDialog.new()
+	window.title = "C++ Scripting  •  Setup 0.1"
+	window.get_ok_button().text = "Close"
+	window.exclusive = false
+	EditorInterface.get_base_control().add_child(window)
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", roundi(9 * EditorInterface.get_editor_scale()))
+	window.add_child(layout)
+	summary = _label(layout, "")
+	summary.add_theme_font_size_override("font_size", roundi(18 * EditorInterface.get_editor_scale()))
+	_label(layout, "Create or rebuild native_game/ with godot-cpp 4.5 and SCons 4.9.1. Setup compiles and loads native code. Only run it in a project you trust.")
+	var notes := "Linux requires Python 3.9+ and GCC with C++17. Missing bindings and SCons download automatically."
+	if OS.get_name() == "Windows":
+		notes = "Setup downloads missing tools into your user cache, including portable Python and LLVM-MinGW if needed. Allow about 1.5 GB of free space."
+	_label(layout, notes)
+	var row := HBoxContainer.new()
+	layout.add_child(row)
+	offline = CheckBox.new()
+	offline.text = "Offline"
+	offline.button_pressed = EditorInterface.get_editor_settings().get_project_metadata(CACHE_KEY, "offline", false)
+	row.add_child(offline)
+	var toggle := Button.new()
+	toggle.toggle_mode = true
+	toggle.text = "Tool paths"
+	row.add_child(toggle)
+	var open_cache := Button.new()
+	open_cache.text = "Open cache"
+	open_cache.tooltip_text = cache
+	open_cache.pressed.connect(_open_cache)
+	row.add_child(open_cache)
+	var open_project := Button.new()
+	open_project.text = "Open source"
+	open_project.pressed.connect(func():
+		var path := ProjectSettings.globalize_path("res://native_game")
+		OS.shell_open(path if DirAccess.dir_exists_absolute(path) else ProjectSettings.globalize_path("res://"))
+	)
+	row.add_child(open_project)
+	var advanced := VBoxContainer.new()
+	layout.add_child(advanced)
+	advanced.visible = false
+	toggle.toggled.connect(advanced.set_visible)
+	custom_bin = _path_field(advanced, "Compiler bin folder (blank for automatic detection)", "bin")
+	custom_python = _path_field(advanced, "Python executable (blank for automatic detection)", "python")
+	status = _label(layout, "")
+	progress = ProgressBar.new()
+	progress.show_percentage = false
+	progress.visible = false
+	layout.add_child(progress)
+	output = TextEdit.new()
+	output.editable = false
+	output.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	output.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	output.custom_minimum_size.y = 145 * EditorInterface.get_editor_scale()
+	layout.add_child(output)
+	start = window.add_button("Set Up & Build", true)
+	start.pressed.connect(_begin)
+	cancel = window.add_button("Cancel build", true)
+	cancel.pressed.connect(_cancel)
+	cancel.visible = false
+
+
+func _open() -> void:
+	var version := Engine.get_version_info()
+	summary.text = "Godot %s   /   %s   /   %s" % [version.string, OS.get_name(), Engine.get_architecture_name()]
+	if not busy:
+		start.text = "Build & Verify" if FileAccess.file_exists(EXT) else "Set Up & Build"
+		if output.text.is_empty():
+			status.text = "Ready to set up C++."
+			if GDExtensionManager.is_extension_loaded(EXT) and ClassDB.can_instantiate(&"CppHello"):
+				status.text = "CppHello is registered in this editor."
+			output.text = "Project    %s\nCache     %s\n\nAfter setup, add CppHello to a scene and run it." % [ProjectSettings.globalize_path("res://native_game"), cache]
+	window.popup_centered_clamped(Vector2i(Vector2(675, 510) * EditorInterface.get_editor_scale()), 0.92)
+
+
+func _open_cache() -> void:
+	if DirAccess.make_dir_recursive_absolute(cache) == OK:
+		OS.shell_open(cache)
+	else:
+		status.text = "Cannot create " + cache
+
+
+func _set_busy(value: bool) -> void:
+	busy = value
+	start.disabled = value
+	cancel.visible = value
+	cancel.disabled = false
+	progress.visible = value
+	progress.indeterminate = value
+	offline.disabled = value
+	custom_bin.editable = not value
+	custom_python.editable = not value
+	set_process(value)
+
+
+func _begin() -> void:
+	if busy:
+		return
+	var v := Engine.get_version_info()
+	if v.major != 4 or v.minor < 5 or OS.has_feature("double"):
+		status.text = "Use a single-precision Godot 4.5 or newer 4.x editor."
+		return
+	if OS.get_name() not in ["Windows", "Linux"] or Engine.get_architecture_name() != "x86_64":
+		status.text = "v0.1 supports Windows and Linux x86_64 editors."
+		return
+	if EditorInterface.is_playing_scene():
+		status.text = "Stop the running game before building."
+		return
+	was_loaded = GDExtensionManager.is_extension_loaded(EXT)
+	if not was_loaded and ClassDB.class_exists(&"CppHello"):
+		status.text = "Another extension already registered CppHello. Setup stopped."
+		return
+	for entry in ProjectSettings.get_global_class_list():
+		if entry["class"] == "CppHello":
+			status.text = "A project script already uses the name CppHello."
+			return
+	var settings := EditorInterface.get_editor_settings()
+	settings.set_project_metadata(CACHE_KEY, "bin", custom_bin.text.strip_edges())
+	settings.set_project_metadata(CACHE_KEY, "python", custom_python.text.strip_edges())
+	settings.set_project_metadata(CACHE_KEY, "offline", offline.button_pressed)
+	job = cache.path_join("jobs/%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	if DirAccess.make_dir_recursive_absolute(job) != OK:
+		status.text = "Cannot create job folder in " + cache
+		return
+	elapsed = 0
+	stopping = false
+	last_size = -1
+	_set_busy(true)
+	status.text = "Checking the toolchain…"
+	output.text = ""
+	python = custom_python.text.strip_edges()
+	if not python.is_empty():
+		if not python.is_absolute_path() or not FileAccess.file_exists(python):
+			_finish("Choose the full path to a Python 3.9+ executable.")
+			return
+	elif OS.get_name() == "Windows":
+		python = cache.path_join(packages.python.folder).path_join("python.exe")
+		if not FileAccess.file_exists(python):
+			for folder in OS.get_environment("PATH").split(";", false):
+				if folder.is_absolute_path() and not folder.to_lower().contains("windowsapps") and FileAccess.file_exists(folder.path_join("python.exe")):
+					python = folder.path_join("python.exe")
+					break
+			if not FileAccess.file_exists(python):
+				_bootstrap()
+				return
+	else:
+		python = "python3"
+	_launch()
+
+
+func _bootstrap() -> void:
+	var archive := cache.path_join(str(packages.python.url).get_file())
+	if FileAccess.file_exists(archive):
+		_unpack_python(archive)
+	elif offline.button_pressed:
+		_finish("Offline mode requires " + archive)
+	else:
+		status.text = "Downloading portable Python 3.12.10…"
+		request.download_file = job.path_join("python.part")
+		downloading = true
+		if request.request(packages.python.url) != OK:
+			_finish("Could not start the Python download. Check your connection.")
+
+
+func _download_done(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+	if not downloading:
+		return
+	downloading = false
+	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+		DirAccess.remove_absolute(request.download_file)
+		_finish("Python download failed (HTTP %d, result %d). Retry or select a local Python." % [code, result])
+		return
+	_unpack_python(request.download_file)
+
+
+func _unpack_python(archive: String) -> void:
+	if FileAccess.get_sha256(archive) != packages.python.sha256:
+		_finish("Python checksum mismatch. Remove the suspect archive and retry. " + archive)
+		return
+	var zip := ZIPReader.new()
+	var folder := job.path_join("python")
+	if zip.open(archive) != OK or DirAccess.make_dir_absolute(folder) != OK:
+		_finish("Cannot open or unpack Python in " + job)
+		return
+	# The pinned embeddable package is flat. Do not permit any path components.
+	for entry in zip.get_files():
+		if entry != entry.get_file() or "\\" in entry or ":" in entry or entry in ["", ".", ".."]:
+			zip.close()
+			_finish("Unexpected Python archive layout.")
+			return
+		var file := FileAccess.open(folder.path_join(entry), FileAccess.WRITE)
+		var data := zip.read_file(entry)
+		if file == null or data.is_empty() or not file.store_buffer(data):
+			zip.close()
+			_finish("Cannot extract " + entry + ". Check available disk space.")
+			return
+		file.close()
+	zip.close()
+	if not FileAccess.file_exists(folder.path_join("python.exe")) or DirAccess.rename_absolute(folder, python.get_base_dir()) != OK:
+		_finish("Cannot install Python. Check the cache for an incomplete installation.")
+		return
+	if archive.begins_with(job):
+		DirAccess.rename_absolute(archive, cache.path_join(str(packages.python.url).get_file()))
+	_launch()
+
+
+func _launch() -> void:
+	var args := PackedStringArray(["-I", ProjectSettings.globalize_path(BASE + "setup.py"),
+		"--project", ProjectSettings.globalize_path("res://").trim_suffix("/"),
+		"--cache", cache, "--job", job, "--godot", OS.get_executable_path()])
+	if offline.button_pressed:
+		args.append("--offline")
+	if not custom_bin.text.strip_edges().is_empty():
+		args.append_array(["--compiler", custom_bin.text.strip_edges()])
+	pid = OS.create_process(python, args)
+	if pid <= 0:
+		_finish("Cannot start Python. Choose its executable under Tool paths.")
+
+
+func _process(delta: float) -> void:
+	timer += delta
+	elapsed += delta
+	if timer < 0.25:
+		return
+	timer = 0.0
+	if downloading:
+		status.text = "Downloading Python  •  %.1f MiB" % (request.get_downloaded_bytes() / 1048576.0)
+		return
+	if scanning:
+		_poll_registration()
+		return
+	if pid <= 0:
+		return
+	var log_path := job.path_join("output.log")
+	if FileAccess.file_exists(log_path):
+		var log_file := FileAccess.open(log_path, FileAccess.READ)
+		if log_file and log_file.get_length() != last_size:
+			last_size = log_file.get_length()
+			log_file.seek(maxi(0, last_size - 24000))
+			output.text = log_file.get_as_text()
+			output.scroll_vertical = output.get_line_count()
+	status.text = ("Cancelling…" if stopping else "Setting up and testing C++  •  %d s" % int(elapsed))
+	var result_path := job.path_join("result")
+	if FileAccess.file_exists(result_path):
+		if FileAccess.get_file_as_string(result_path) == "ok":
+			_register()
+		else:
+			_finish("Cancelled." if stopping else "Setup stopped. See the output below.")
+	elif not OS.is_process_running(pid):
+		if not FileAccess.file_exists(result_path):
+			_finish("Worker exited early. Check the Python path and cache permissions.")
+
+
+func _register() -> void:
+	# Let the editor discover the descriptor. An explicit load here would race
+	# its scan and could leave fresh game processes without this extension.
+	pid = -1
+	cancel.visible = false
+	scanning = true
+	scan_started = false
+	elapsed = 0.0
+	status.text = "Build verified. Waiting for Godot to register the extension…"
+	_poll_registration()
+
+
+func _poll_registration() -> void:
+	var fs := EditorInterface.get_resource_filesystem()
+	if elapsed > 30.0:
+		_finish("Build verified. Reopen the project to finish registering CppHello.")
+		return
+	if fs.is_scanning():
+		return
+	if not scan_started:
+		scan_started = true
+		fs.scan()
+		return
+	if was_loaded:
+		_finish("Build verified. Restart Godot to ensure the new version is loaded.")
+	elif GDExtensionManager.is_extension_loaded(EXT) and ClassDB.class_exists(&"CppHello") and ClassDB.can_instantiate(&"CppHello"):
+		_finish("Ready. Add CppHello to your scene and run it.")
+	elif elapsed > 5.0:
+		_finish("Build verified. Reopen the project to register CppHello.")
+
+
+func _cancel() -> void:
+	stopping = true
+	cancel.disabled = true
+	if downloading:
+		request.cancel_request()
+		DirAccess.remove_absolute(request.download_file)
+		_finish("Download cancelled.")
+	elif pid > 0:
+		var marker := FileAccess.open(job.path_join("cancel"), FileAccess.WRITE)
+		if marker:
+			marker.close()
+		else:
+			status.text = "Unable to write cancellation request in " + job
+
+
+func _finish(message: String) -> void:
+	pid = -1
+	scanning = false
+	downloading = false
+	_set_busy(false)
+	status.text = message
+	start.text = "Build & Verify" if FileAccess.file_exists(EXT) else "Set Up & Build"

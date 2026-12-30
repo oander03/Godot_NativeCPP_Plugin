@@ -1,0 +1,13 @@
+{
+  "godot_api": "4.5",
+  "precision": "single",
+  "godot_cpp": {
+    "repository": "https://github.com/godotengine/godot-cpp.git",
+    "tag": "godot-4.5-stable",
+    "commit": "e83fd0904c13356ed1d4c3d09f8bb9132bdc6b77",
+    "api_sha256": "23d807e3f914f7a91b152a8a7b03638d4853f8e642b79f10ce85a43b44340bfd"
+  },
+  "scons": "4.9.1",
+  "windows_toolchain": "LLVM-MinGW 20250319 UCRT x86_64",
+  "linux_toolchain": "GCC with C++17 support, x86_64"
+}

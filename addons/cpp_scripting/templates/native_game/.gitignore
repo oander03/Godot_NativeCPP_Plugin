@@ -1,0 +1,9 @@
+/godot-cpp/
+/bin/
+/.staging/
+.sconsign*
+*.o
+*.os
+*.obj
+*.d
+__pycache__/

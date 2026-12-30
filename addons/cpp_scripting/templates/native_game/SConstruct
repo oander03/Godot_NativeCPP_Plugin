@@ -1,0 +1,18 @@
+"""Build from this directory with scons target=template_debug."""
+import os
+
+ARGUMENTS.setdefault("build_profile", File("build_profile.json").abspath)
+ARGUMENTS.setdefault("target", "template_debug")
+ARGUMENTS.setdefault("arch", "x86_64")
+ARGUMENTS.setdefault("lto", "none")
+if os.name == "nt":
+    ARGUMENTS.setdefault("use_mingw", "yes")
+
+env = SConscript("godot-cpp/SConstruct")
+env.Append(CPPPATH=["src"])
+output = os.environ.get("NATIVE_GAME_OUTPUT", "bin")
+library = env.SharedLibrary(
+    target=output + "/libgame" + env["suffix"] + env["SHLIBSUFFIX"],
+    source=Glob("src/*.cpp"),
+)
+Default(library)

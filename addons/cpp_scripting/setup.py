@@ -1,0 +1,335 @@
+"""Editor-only installer. Generated projects use plain SCons without this file."""
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+TEMPLATE = HERE / "templates" / "native_game"
+PACKAGES = json.loads((HERE / "packages.json").read_text("utf-8"))
+WIN = os.name == "nt"
+HOST = "windows" if WIN else "linux"
+LIB = "libgame." + HOST + ".template_debug.x86_64." + ("dll" if WIN else "so")
+MIB = 1024 * 1024
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(MIB), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def safe_dir(path):
+    if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+        raise ValueError(f"Refusing linked directory: {path}")
+    path.mkdir(parents=True, exist_ok=True)
+
+
+def extract(archive, target, check):
+    """Only create regular files and directories in a new, private staging tree."""
+    with zipfile.ZipFile(archive) as z:
+        entries = z.infolist()
+        size = sum(i.file_size for i in entries)
+        if size > 1024 * MIB or len(entries) > 30000:
+            raise ValueError("Archive exceeds package limits.")
+        if shutil.disk_usage(target).free < size + 32 * MIB:
+            raise OSError(f"Insufficient space to unpack {archive.name}.")
+        for i in entries:
+            check()
+            parts = i.filename.rstrip("/").split("/")
+            if ("\\" in i.filename or ":" in i.filename or
+                    any(p in ("", ".", "..") or p.endswith((" ", ".")) for p in parts)
+                    or stat.S_ISLNK(i.external_attr >> 16)):
+                raise ValueError(f"Unsafe archive entry: {i.filename}")
+            dest = target.joinpath(*parts)
+            if target.resolve() not in dest.resolve().parents:
+                raise ValueError("Archive entry left staging directory.")
+            if i.is_dir():
+                dest.mkdir(parents=True, exist_ok=True)
+            else:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(i) as src, dest.open("xb") as out:
+                    while block := src.read(MIB):
+                        check()
+                        out.write(block)
+
+
+class SecureRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://"):
+            raise ValueError("Refusing a non-HTTPS redirect.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class Job:
+    def __init__(self, options, log):
+        self.opt = options
+        self.log = log
+        self.env = os.environ.copy()
+        for key in ("PYTHONPATH", "PYTHONHOME", "SCONSFLAGS", "SCONS_LIB_DIR",
+                    "SCONS_CACHE", "MINGW_PREFIX", "NATIVE_GAME_OUTPUT"):
+            self.env.pop(key, None)
+
+    def say(self, message):
+        print(message, file=self.log, flush=True)
+
+    def check(self):
+        if (self.opt.job / "cancel").exists():
+            raise InterruptedError("Cancelled. No new library published.")
+
+    def archive(self, name):
+        package = PACKAGES[name]
+        url = package["url"]
+        filename = package["folder"] + ".zip" if name == "sdk" else url.split("/")[-1]
+        path = self.opt.cache / filename
+        if path.is_symlink():
+            raise ValueError(f"Refusing linked package: {path}")
+        if path.exists():
+            self.say(f"Verifying {filename}")
+            if digest(path) != package["sha256"]:
+                raise ValueError(f"Checksum mismatch. Move {path} out of the cache and retry.")
+            return path
+        if self.opt.offline:
+            raise FileNotFoundError(f"Offline mode requires {path}")
+        self.say(f"Getting {filename} from {url.split('/')[2]}")
+        opener = urllib.request.build_opener(SecureRedirect())
+        with tempfile.TemporaryDirectory(dir=self.opt.cache) as temp:
+            temp_file = Path(temp) / "download"
+            with opener.open(url, timeout=20) as response, temp_file.open("xb") as out:
+                if response.status != 200:
+                    raise OSError(f"HTTP {response.status} for {filename}")
+                length = int(response.headers.get("Content-Length", "0"))
+                total = 0
+                while block := response.read(256 * 1024):
+                    self.check()
+                    total += len(block)
+                    if total > 240 * MIB:
+                        raise ValueError("Download exceeds package size limit.")
+                    out.write(block)
+                    if total % (8 * MIB) == 0:
+                        self.say(f"  {total // MIB} MiB downloaded")
+                if length and length != total:
+                    raise OSError("Incomplete download. Retry setup.")
+            if digest(temp_file) != package["sha256"]:
+                raise ValueError(f"Checksum mismatch for {filename}. Download discarded.")
+            temp_file.replace(path)
+        return path
+
+    def install(self, name, dest, required):
+        if dest.is_symlink():
+            raise ValueError(f"Refusing linked installation: {dest}")
+        if dest.exists():
+            safe_dir(dest)
+            if not all((dest / item).is_file() for item in required):
+                raise ValueError(f"Incomplete {name} in {dest}. Move it aside and retry.")
+            return dest
+        archive = self.archive(name)
+        self.say(f"Unpacking {archive.name}")
+        with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+            base = Path(temp) / "unpack"
+            base.mkdir()
+            extract(archive, base, self.check)
+            if name in ("compiler", "sdk"):
+                base /= PACKAGES[name]["folder"]
+            if not all((base / item).is_file() for item in required):
+                raise ValueError(f"Unexpected {name} layout.")
+            if name == "sdk":
+                (base / ".gdignore").touch()
+            self.check()
+            base.rename(dest)
+        return dest
+
+    def run(self, args, cwd, timeout=3600):
+        self.check()
+        start = time.monotonic()
+        with subprocess.Popen(args, cwd=cwd, env=self.env, stdin=subprocess.DEVNULL,
+                              stdout=self.log, stderr=subprocess.STDOUT,
+                              start_new_session=not WIN,
+                              creationflags=subprocess.CREATE_NO_WINDOW if WIN else 0) as proc:
+            try:
+                while proc.poll() is None:
+                    self.check()
+                    if time.monotonic() - start > timeout:
+                        raise TimeoutError(f"{args[0]} timed out.")
+                    time.sleep(0.15)
+            except BaseException:
+                if proc.poll() is None:
+                    if WIN:
+                        subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32/taskkill.exe"),
+                                        "/PID", str(proc.pid), "/T", "/F"],
+                                       stdout=self.log, stderr=self.log, timeout=15)
+                    else:
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(proc.pid, signal.SIGKILL)
+                raise
+            if proc.returncode:
+                raise RuntimeError(f"{Path(args[0]).name} exited with code {proc.returncode}. See output above.")
+        self.check()
+
+    def compiler(self):
+        def find(folder):
+            for tool in ("g++", "gcc", "ar"):
+                if not shutil.which(tool, path=str(folder)):
+                    return False
+            exe = shutil.which("g++", path=str(folder))
+            try:
+                triple = subprocess.check_output([exe, "-dumpmachine"], timeout=8,
+                                                  stderr=subprocess.STDOUT, env=self.env).decode().strip()
+            except (OSError, subprocess.SubprocessError, UnicodeError):
+                return False
+            if not triple.startswith("x86_64") or not (
+                ("mingw" in triple or "windows-gnu" in triple) if WIN else "linux" in triple
+            ):
+                return False
+            self.say(f"Compiler   {exe}  ({triple})")
+            self.env["PATH"] = str(folder) + os.pathsep + self.env.get("PATH", "")
+            return True
+
+        if self.opt.compiler:
+            if not find(self.opt.compiler.resolve()):
+                raise ValueError("Choose the bin directory of a compatible x86_64 GCC/MinGW toolchain.")
+        else:
+            for folder in self.env.get("PATH", "").split(os.pathsep):
+                if folder and Path(folder).is_absolute() and find(folder):
+                    break
+            else:
+                if not WIN:
+                    raise RuntimeError("Install g++, gcc and ar (build-essential on Debian/Ubuntu).")
+                root = self.opt.cache / PACKAGES["compiler"]["folder"]
+                self.install("compiler", root, ["bin/g++.exe", "bin/gcc.exe", "bin/ar.exe"])
+                if not find(root / "bin"):
+                    raise ValueError(f"Cannot run the compiler in {root}.")
+        with tempfile.TemporaryDirectory(dir=self.opt.job) as temp:
+            p = Path(temp)
+            (p / "check.cpp").write_text(
+                '#include <string>\n#include <optional>\nstatic_assert(sizeof(void*) == 8);\n'
+                'int main(){ std::optional<std::string> s("ok"); return s->size()!=2; }\n')
+            exe = shutil.which("g++", path=self.env["PATH"])
+            self.run([exe, "-std=c++17", "check.cpp", "-o", "check.exe"], p, 45)
+
+    def build(self, root):
+        self.check()
+        sdk = root / "godot-cpp"
+        self.install("sdk", sdk, ["SConstruct", "gdextension/extension_api.json"])
+        lock = json.loads((TEMPLATE / "dependencies.json").read_text("utf-8"))
+        if digest(sdk / "gdextension/extension_api.json") != lock["godot_cpp"]["api_sha256"]:
+            raise ValueError("API mismatch. Use the godot-cpp commit in dependencies.json.")
+        self.say("Bindings   godot-cpp 4.5 stable  •  x86_64  •  single precision")
+        scons = self.opt.cache / PACKAGES["scons"]["folder"]
+        self.install("scons", scons, ["SCons/__main__.py", "SCons/Script/__init__.py"])
+        self.say("Building template_debug with SCons 4.9.1. First builds take longer.")
+        safe_dir(root / ".staging")
+        safe_dir(root / "bin")
+        self.env["NATIVE_GAME_OUTPUT"] = ".staging"
+        # Embedded Python ignores PYTHONPATH. Pass the unmodified wheel directory as data.
+        script = ("import runpy,sys;sys.path.insert(0,sys.argv.pop(1));"
+                  "runpy.run_module('SCons',run_name='__main__',alter_sys=True)")
+        self.run([sys.executable, "-I", "-u", "-c", script, str(scons),
+                  "-j" + str(min(6, max(1, (os.cpu_count() or 2) - 1))),
+                  f"platform={HOST}", "target=template_debug"], root)
+        binary = root / ".staging" / LIB
+        if not binary.is_file() or binary.is_symlink():
+            raise RuntimeError("No staged library. Check the output location in SConstruct.")
+        self.say("Checking registration and greet() in a separate Godot process…")
+        with tempfile.TemporaryDirectory(dir=self.opt.job) as temp:
+            probe = Path(temp)
+            ext = probe / "native_game"
+            (ext / "bin").mkdir(parents=True)
+            (probe / "project.godot").write_text("config_version=5\n")
+            shutil.copyfile(HERE / "templates/probe.gd.txt", probe / "probe.gd")
+            shutil.copyfile(root / "game.gdextension", ext / "game.gdextension")
+            shutil.copyfile(binary, ext / "bin" / LIB)
+            self.run([str(self.opt.godot), "--headless", "--path", str(probe),
+                      "--script", "res://probe.gd"], probe, 60)
+        self.log.flush()
+        if b"CPP_SETUP_OK " not in (self.opt.job / "output.log").read_bytes():
+            raise RuntimeError("Godot never confirmed the native node.")
+        with tempfile.TemporaryDirectory(dir=root / ".staging") as temp:
+            candidate = Path(temp) / LIB
+            shutil.copyfile(binary, candidate)
+            self.check()
+            try:
+                candidate.replace(root / "bin" / LIB)
+            except PermissionError as e:
+                raise PermissionError("Library in use. Stop the game and close other editors, then retry.") from e
+
+    def execute(self):
+        root = self.opt.project / "native_game"
+        if not (self.opt.project / "project.godot").is_file():
+            raise ValueError("Choose a Godot project root.")
+        if sys.version_info < (3, 9) or platform.machine().lower() not in ("amd64", "x86_64"):
+            raise ValueError("Use Python 3.9+ on x86_64.")
+        if not (sys.platform == "linux" or WIN):
+            raise ValueError("v0.1 targets Windows and Linux.")
+        if root.is_symlink() or (hasattr(root, "is_junction") and root.is_junction()):
+            raise ValueError("Refusing linked native_game folder.")
+        if root.exists():
+            expected = ["dependencies.json", "game.gdextension", "SConstruct", "src/cpp_hello.h",
+                        "src/cpp_hello.cpp", "src/register_types.cpp", "src/register_types.h"]
+            if not all((root / f).is_file() for f in expected):
+                raise ValueError("Existing native_game is not the starter project. Nothing overwritten.")
+            for f in ("dependencies.json", "game.gdextension"):
+                if (root / f).read_text("utf-8") != (TEMPLATE / (f + (".in" if f.endswith("extension") else ""))).read_text("utf-8"):
+                    raise ValueError(f"Custom {f} detected. Use the manual build to preserve its configuration.")
+            for name in ("src", "bin", "godot-cpp", ".staging"):
+                path = root / name
+                if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+                    raise ValueError(f"Refusing linked folder: {path}")
+            self.say("Existing starter found. Keeping all source files.")
+        safe_dir(self.opt.cache)
+        self.say(f"Python     {sys.version.split()[0]}  •  {sys.executable}")
+        self.compiler()
+        if root.exists():
+            self.build(root)
+        else:
+            with tempfile.TemporaryDirectory(prefix=".cpp-setup-", dir=self.opt.project) as temp:
+                stage = Path(temp) / "native_game"
+                shutil.copytree(TEMPLATE, stage)
+                (stage / "game.gdextension.in").rename(stage / "game.gdextension")
+                self.build(stage)
+                self.check()
+                if root.exists() or root.is_symlink():
+                    raise FileExistsError("native_game appeared during setup. Refusing to merge.")
+                stage.rename(root)
+        self.say(f"Verified and installed {root / 'bin' / LIB}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    for flag in ("project", "job", "cache", "godot", "compiler"):
+        parser.add_argument("--" + flag, type=lambda s: Path(s).absolute(), required=flag != "compiler")
+    parser.add_argument("--offline", action="store_true")
+    opt = parser.parse_args()
+    safe_dir(opt.job)
+    start = time.monotonic()
+    with (opt.job / "output.log").open("w", encoding="utf-8", buffering=1) as log:
+        job = Job(opt, log)
+        try:
+            job.execute()
+            status = "ok"
+        except Exception as error:
+            job.say(f"{type(error).__name__} • {error}")
+            status = "error"
+        job.say(f"Elapsed {time.monotonic() - start:.1f} s")
+    result = opt.job / "result.tmp"
+    result.write_text(status, encoding="ascii")
+    result.replace(opt.job / "result")
+    return int(status != "ok")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
