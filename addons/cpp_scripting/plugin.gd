@@ -44,44 +44,78 @@ var boot_log := ""
 var python_source := "Installed"
 
 
-func _surface(tint: Color, padding: int) -> StyleBoxFlat:
-	var box := StyleBoxFlat.new()
-	box.bg_color = tint
-	box.set_corner_radius_all(roundi(6 * EditorInterface.get_editor_scale()))
-	box.set_content_margin_all(padding * EditorInterface.get_editor_scale())
-	return box
+var ui = preload("res://addons/cpp_scripting/installer_style.gd").new()
+var indicators := {}
+
+
+func _glyph(parent: Control, key: String, color: Color, size := 16) -> TextureRect:
+	var item := TextureRect.new()
+	item.texture = ui.icon(key, color, size)
+	item.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	parent.add_child(item)
+	return item
 
 
 func _dependencies(layout: VBoxContainer) -> void:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", _surface(Color(0, 0, 0, 0.11), 12))
+	panel.add_theme_stylebox_override("panel", ui.box(ui.layer, 1, 1, 9, ui.edge))
 	layout.add_child(panel)
-	var grid := GridContainer.new()
-	grid.columns = 4
-	grid.add_theme_constant_override("h_separation", roundi(12 * EditorInterface.get_editor_scale()))
-	grid.add_theme_constant_override("v_separation", roundi(6 * EditorInterface.get_editor_scale()))
-	panel.add_child(grid)
+	var table := VBoxContainer.new()
+	table.add_theme_constant_override("separation", 0)
+	panel.add_child(table)
+	var colors := {"python": Color("ffcd69") if ui.dark else Color("996300"), "compiler": ui.accent,
+		"sdk": Color("7fd3ee") if ui.dark else Color("087493"), "scons": Color("bca5ff") if ui.dark else Color("7446b7")}
 	for key in ["", "python", "compiler", "sdk", "scons"]:
+		var headline: bool = key == ""
+		var strip := PanelContainer.new()
+		var surface: StyleBoxFlat = ui.box(ui.canvas.lerp(ui.edge, 0.55) if headline else ui.layer, 14, 4, 0)
+		if headline:
+			surface.corner_radius_top_left = ui.px(8)
+			surface.corner_radius_top_right = ui.px(8)
+		else:
+			surface.border_width_top = 1
+			surface.border_color = ui.edge
+		if key == "scons":
+			surface.corner_radius_bottom_left = ui.px(8)
+			surface.corner_radius_bottom_right = ui.px(8)
+		strip.add_theme_stylebox_override("panel", surface)
+		strip.custom_minimum_size.y = ui.px(32 if headline else 41)
+		table.add_child(strip)
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", ui.px(9))
+		strip.add_child(line)
 		var cells := []
-		var titles := ["Dependency", "Status", "Elapsed", "Location"]
 		for col in range(4):
-			var cell := Label.new()
-			grid.add_child(cell)
-			cell.text = titles[col] if key == "" else (DEPS[key] if col == 0 else "—")
-			cell.clip_text = true
-			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			cell.size_flags_stretch_ratio = [1.24, 1.43, 0.78, 0.85][col]
-			if key == "":
-				cell.modulate.a = 0.78
-				cell.add_theme_font_size_override("font_size", roundi(13 * EditorInterface.get_editor_scale()))
+			var slot := HBoxContainer.new()
+			slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			slot.size_flags_stretch_ratio = [1.45, 1.43, 0.8, 0.93][col]
+			slot.add_theme_constant_override("separation", ui.px(8))
+			line.add_child(slot)
 			if col == 2:
-				cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-			elif col == 1:
-				cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				slot.alignment = BoxContainer.ALIGNMENT_END
+			elif col == 3:
+				slot.alignment = BoxContainer.ALIGNMENT_CENTER
+			if not headline and col == 0:
+				_glyph(slot, key, colors[key], 19)
+			if not headline and col == 1:
+				var pill := PanelContainer.new()
+				pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				slot.add_child(pill)
+				var group := HBoxContainer.new()
+				group.add_theme_constant_override("separation", ui.px(5))
+				pill.add_child(group)
+				indicators[key] = [pill, _glyph(group, "pending", ui.accent, 14)]
+				slot = group
+			var cell := Label.new()
+			slot.add_child(cell)
+			cell.text = ["DEPENDENCY", "STATUS", "ELAPSED", "LOCATION"][col] if headline else (DEPS[key] if col == 0 else "—")
+			if headline:
+				ui.font(cell, 11, ui.muted, "bold")
+			else:
+				ui.font(cell, 14 if col == 0 else 12 if col in [1, 2] else 13, ui.ink if col == 0 else ui.muted, "source" if col == 2 else "")
 			cells.append(cell)
-		if key != "":
+		if not headline:
 			rows[key] = cells
-
 
 
 func _state(key: String, value: String, detail: String, seconds := -1.0) -> void:
@@ -95,14 +129,17 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 		display = "Unpacking"
 	cells[1].text = display
 	cells[1].tooltip_text = display
-	var dark := summary.get_theme_color("font_color").get_luminance() > 0.45
-	var color := Color("8cc4ff") if dark else Color("175ca1")
+	var color: Color = ui.accent
+	var symbol := "pending"
 	if value == "Verified":
-		color = Color("78dfa6") if dark else Color("14683b")
+		color = ui.good
+		symbol = "check"
 	elif value == "Unverified":
-		color = Color("ffbb80") if dark else Color("964400")
+		color = ui.warn if detail == "Missing" else ui.muted
+		symbol = "missing" if detail == "Missing" else "pending"
 	cells[1].add_theme_color_override("font_color", color)
-	cells[1].add_theme_stylebox_override("normal", _surface(Color(color, 0.105), 3))
+	indicators[key][0].add_theme_stylebox_override("panel", ui.box(Color(color, 0.10), 8, 3, 12))
+	indicators[key][1].texture = ui.icon(symbol, color, 14)
 	cells[2].text = "—" if seconds < 0 else ("<0.01 s" if seconds < 0.005 else "%.2f s" % seconds)
 	var location := "—"
 	if key == "sdk":
@@ -248,9 +285,10 @@ func _path_field(parent: Control, hint: String, key: String) -> LineEdit:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup    ·    0.1.6.1"
+	window.title = "C++ Setup    ·    0.1.6.2"
 	window.get_ok_button().text = "Close"
 	window.exclusive = false
+	window.add_theme_stylebox_override("panel", ui.box(ui.canvas, 16, 14, 7))
 	EditorInterface.get_base_control().add_child(window)
 	# Wrapped labels initially have zero available width. Keep their transient
 	# minimum height out of the dialog's size calculation.
@@ -265,23 +303,25 @@ func _create_window() -> void:
 	scroll.add_child(layout)
 	var header := HBoxContainer.new()
 	layout.add_child(header)
+	header.add_theme_constant_override("separation", ui.px(9))
+	_glyph(header, "package", ui.accent, 25)
 	var heading := Label.new()
 	heading.text = "Dependency Installer"
-	heading.add_theme_font_override("font", EditorInterface.get_base_control().get_theme_font("bold", "EditorFonts"))
-	heading.add_theme_font_size_override("font_size", roundi(19 * EditorInterface.get_editor_scale()))
+	ui.font(heading, 20, ui.ink, "bold")
 	header.add_child(heading)
 	summary = _label(header, "")
 	summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	summary.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	summary.modulate.a = 0.78
-	_label(layout, "Detects the C++ dependencies your project needs and installs any that are missing.")
+	ui.font(summary, 12, ui.muted)
+	var subtitle := _label(layout, "Detects the C++ dependencies your project needs and installs any that are missing.")
+	ui.font(subtitle, 13, ui.muted)
 	_dependencies(layout)
 	var row := HFlowContainer.new()
 	row.add_theme_constant_override("h_separation", roundi(8 * EditorInterface.get_editor_scale()))
 	layout.add_child(row)
 	offline = Button.new()
 	offline.toggle_mode = true
-	offline.icon = EditorInterface.get_base_control().get_theme_icon("Unlinked", "EditorIcons")
+	ui.button(offline, "offline")
 	offline.tooltip_text = "Use installed tools and cached downloads only."
 	offline.text = "Offline"
 	offline.button_pressed = EditorInterface.get_editor_settings().get_project_metadata(CACHE_KEY, "offline", false)
@@ -289,17 +329,17 @@ func _create_window() -> void:
 	var toggle := Button.new()
 	toggle.toggle_mode = true
 	toggle.text = "Tool paths"
-	toggle.icon = EditorInterface.get_base_control().get_theme_icon("Tools", "EditorIcons")
+	ui.button(toggle, "tools")
 	row.add_child(toggle)
 	var open_cache := Button.new()
 	open_cache.text = "Open cache"
-	open_cache.icon = EditorInterface.get_base_control().get_theme_icon("Folder", "EditorIcons")
+	ui.button(open_cache, "folder")
 	open_cache.tooltip_text = cache
 	open_cache.pressed.connect(_open_cache)
 	row.add_child(open_cache)
 	var open_project := Button.new()
 	open_project.text = "Source files"
-	open_project.icon = EditorInterface.get_base_control().get_theme_icon("File", "EditorIcons")
+	ui.button(open_project, "files")
 	open_project.pressed.connect(func():
 		var path := ProjectSettings.globalize_path("res://native_game")
 		OS.shell_open(path if DirAccess.dir_exists_absolute(path) else ProjectSettings.globalize_path("res://"))
@@ -315,28 +355,41 @@ func _create_window() -> void:
 	custom_python.text_changed.connect(func(_value): _inventory(true))
 	var log_header := HBoxContainer.new()
 	layout.add_child(log_header)
+	log_header.add_theme_constant_override("separation", ui.px(7))
+	_glyph(log_header, "log", ui.accent, 17)
 	var caption := Label.new()
 	caption.text = "Build log"
 	caption.add_theme_font_override("font", EditorInterface.get_base_control().get_theme_font("bold", "EditorFonts"))
+	ui.font(caption, 14, ui.ink)
 	log_header.add_child(caption)
 	status = _label(log_header, "")
 	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	status.add_theme_color_override("font_color", EditorInterface.get_base_control().get_theme_color("accent_color", "Editor"))
+	ui.font(status, 12, ui.accent)
+	var copy := Button.new()
+	copy.flat = true
+	copy.icon = ui.icon("copy", ui.muted)
+	copy.tooltip_text = "Copy build log"
+	copy.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	copy.pressed.connect(func(): DisplayServer.clipboard_set(output.text))
+	log_header.add_child(copy)
 	progress = ProgressBar.new()
 	progress.show_percentage = false
 	progress.visible = false
 	layout.add_child(progress)
 	output = TextEdit.new()
 	output.editable = false
-	output.add_theme_font_override("font", EditorInterface.get_base_control().get_theme_font("source", "EditorFonts"))
-	output.add_theme_font_size_override("font_size", roundi(13 * EditorInterface.get_editor_scale()))
-	output.add_theme_stylebox_override("read_only", _surface(Color(0, 0, 0, 0.18), 9))
+	ui.font(output, 12, Color("c7d3e6"), "source")
+	output.add_theme_constant_override("line_spacing", ui.px(4))
+	output.add_theme_color_override("font_readonly_color", Color("c7d3e6"))
+	output.add_theme_stylebox_override("read_only", ui.box(Color("0e131c"), 12, 9, 8, ui.edge))
 	output.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	output.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	output.custom_minimum_size.y = 65 * EditorInterface.get_editor_scale()
 	layout.add_child(output)
 	var footer := window.get_ok_button().get_parent() as HBoxContainer
+	ui.button(window.get_ok_button())
+	footer.add_theme_constant_override("separation", ui.px(8))
 	footer.alignment = BoxContainer.ALIGNMENT_END
 	for item in footer.get_children(true):
 		if item is Control and not item is Button:
@@ -344,10 +397,12 @@ func _create_window() -> void:
 	start = Button.new()
 	start.text = "Set Up & Build"
 	start.tooltip_text = "This runs native code. Only build projects you trust."
+	ui.button(start, "play", true)
 	footer.add_child(start)
 	start.pressed.connect(_begin)
 	cancel = Button.new()
 	cancel.text = "Cancel build"
+	ui.button(cancel)
 	footer.add_child(cancel)
 	cancel.pressed.connect(_cancel)
 	cancel.visible = false

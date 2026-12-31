@@ -1,4 +1,4 @@
-# v0.1.6.1 implementation notes
+# v0.1.6.2 implementation notes
 
 ## Scope and decisions
 
@@ -55,3 +55,9 @@ Godot 4.8 headless Linux checks covered layout, toggling tool paths, 12-hour tim
 ## 0.1.6.1 Dependency Installer
 
 The four-column layout, status labels, offline toggle mode and right-aligned actions were checked with simulated 640×480 and 1600×900 editor viewports in Godot 4.8 on Linux.
+
+## 0.1.6.2 Visual update
+
+The installer uses local light and dark styles, status icons and a dedicated button for copying the build log. The worker and build process are unchanged.
+
+All 15 Python tests passed. Godot 4.8 on Linux passed both simulated viewport checks with Tool paths expanded and collapsed. The headless build test recorded 50 live updates, verified CppHello and launched the scene with the addon removed. Native Windows rendering and clipboard interaction still need a desktop check.
