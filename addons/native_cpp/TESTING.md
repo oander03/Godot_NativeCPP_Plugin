@@ -1,4 +1,4 @@
-# v0.1.9.6 rename checks
+﻿# v0.1.9.7 rename checks
 
 NativeC++ replaces C++ Scripting in the plugin metadata, editor UI and addon directory. Check legacy settings and cache reuse when upgrading.
 

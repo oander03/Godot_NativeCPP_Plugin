@@ -27,6 +27,11 @@ HOST = "windows" if WIN else "linux"
 LIB = "libgame." + HOST + ".template_debug.x86_64." + ("dll" if WIN else "so")
 LOCK = json.loads((TEMPLATE / "dependencies.json").read_text("utf-8"))
 MIB = 1024 * 1024
+COMPILER_FILES = ("bin/g++.exe", "bin/gcc.exe", "bin/ar.exe")
+
+
+def linked(path):
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
 
 
 def digest(path):
@@ -41,7 +46,7 @@ def remove_old_stage(root):
     # Older builds kept a duplicate. Never remove a different library or unknown files.
     stage = root / ".staging"
     old, installed = stage / LIB, root / "bin" / LIB
-    if not stage.is_dir() or stage.is_symlink() or (hasattr(stage, "is_junction") and stage.is_junction()):
+    if not stage.is_dir() or linked(stage):
         return
     with contextlib.suppress(OSError):
         if old.is_file() and not old.is_symlink() and installed.is_file() and digest(old) == digest(installed):
@@ -49,8 +54,25 @@ def remove_old_stage(root):
         stage.rmdir()
 
 
+def validate_project(root):
+    if linked(root):
+        raise ValueError("Refusing linked native_game folder.")
+    if root.exists():
+        expected = ["dependencies.json", "game.gdextension", "SConstruct", "src/cpp_hello.h",
+                    "src/cpp_hello.cpp", "src/register_types.cpp", "src/register_types.h"]
+        if not all((root / f).is_file() for f in expected):
+            raise ValueError("Existing native_game is not the starter project. Nothing overwritten.")
+        for f in ("dependencies.json", "game.gdextension"):
+            if (root / f).read_text("utf-8") != (TEMPLATE / (f + (".in" if f.endswith("extension") else ""))).read_text("utf-8"):
+                raise ValueError(f"Custom {f} detected. Use the manual build to preserve its configuration.")
+        for name in ("src", "bin", "godot-cpp", ".staging"):
+            path = root / name
+            if linked(path):
+                raise ValueError(f"Refusing linked folder: {path}")
+
+
 def safe_dir(path):
-    if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+    if linked(path):
         raise ValueError(f"Refusing linked directory: {path}")
     path.mkdir(parents=True, exist_ok=True)
 
@@ -118,8 +140,12 @@ def publish_file(path, data):
 
 
 class Job:
+    """One isolated worker invocation, including its environment and progress stream."""
+
     def __init__(self, options, log):
         self.opt = options
+        self.packages = getattr(options, "packages", PACKAGES)
+        self.validation_failed = False
         self.log = log
         self.offset = 0
         self.sequence = 0
@@ -188,7 +214,7 @@ class Job:
             raise InterruptedError("Cancelled. No new library published.")
 
     def archive(self, name):
-        package = PACKAGES[name]
+        package = self.packages[name]
         url = package["url"]
         filename = package["folder"] + ".zip" if name == "sdk" else url.split("/")[-1]
         path = self.opt.cache / filename
@@ -256,24 +282,32 @@ class Job:
         return path
 
     def install(self, name, dest, required, validate=None, managed=True):
-        if dest.is_symlink():
+        if linked(dest):
             raise ValueError(f"Refusing linked installation: {dest}")
+
         def verify(base):
             for item in required:
                 file = base / item
-                if not file.is_file() or file.stat().st_size == 0:
+                if not file.is_file() or not file.stat().st_size:
+                    if not managed and base == dest:
+                        raise ValueError(f"Missing {file}. No files changed. Choose a different folder.")
                     raise ValueError(f"Incomplete {name}: missing or empty {file}")
             if validate:
                 validate(base)
 
         repair = dest.exists()
+        if repair and not managed:
+            # Never move, merge or repair an existing user-selected directory.
+            verify(dest)
+            self.origin = "Custom"
+            return dest
         if repair:
             safe_dir(dest)
             try:
                 verify(dest)
                 return dest
             except ValueError as error:
-                if not managed or name not in ("scons", "compiler"):
+                if name not in ("scons", "compiler"):
                     raise ValueError(f"{error}. Move {dest} aside and retry.") from error
                 self.say(f"{error}. Restoring {name} from the pinned package.")
         archive = self.archive(name)
@@ -285,9 +319,9 @@ class Job:
             if not managed:
                 (Path(temp) / ".gdignore").touch()
             extract(archive, base, self.check,
-                    sdk_root=PACKAGES["sdk"]["folder"] if name == "sdk" else None)
+                    sdk_root=self.packages["sdk"]["folder"] if name == "sdk" else None)
             if name == "compiler":
-                base /= PACKAGES[name].get("archive_root", PACKAGES[name]["folder"])
+                base /= self.packages[name].get("archive_root", self.packages[name]["folder"])
             try:
                 verify(base)
             except Exception:
@@ -345,21 +379,13 @@ class Job:
         # Never repair, move or merge an existing user-selected directory.
         self.check()
         requested = name in getattr(self.opt, "install", ())
-        if dest.is_symlink() or (hasattr(dest, "is_junction") and dest.is_junction()):
+        if linked(dest):
             raise ValueError(f"Refusing linked destination: {dest}")
         if not dest.is_dir():
             if not requested or not dest.parent.is_dir():
                 raise FileNotFoundError(f"Selected {name} folder unavailable: {dest}. Choose the folder again.")
             self.say(f"Installing {name} into {dest}")
-            self.install(name, dest, required, validate, managed=False)
-        else:
-            for item in required:
-                file = dest / item
-                if not file.is_file() or not file.stat().st_size:
-                    raise ValueError(f"Missing {file}. No files changed. Choose a different folder.")
-            if validate:
-                validate(dest)
-            self.origin = "Custom"
+        self.install(name, dest, required, validate, managed=False)
         self.say(f"Using {name} from {dest}")
 
     @contextlib.contextmanager
@@ -444,7 +470,7 @@ class Job:
             version = re.search(r"\d+\.\d+(?:\.\d+)?", banner.splitlines()[0])
             family = "Clang" if "clang" in banner.lower() else "GCC"
             label = family + " " + (version.group() if version else "unknown")
-            expected = PACKAGES["compiler"].get("expected")
+            expected = self.packages["compiler"].get("expected")
             if expected and label != expected:
                 raise ValueError(f"Unexpected compiler: {label}")
             # SCons sees the same command name (g++) for different toolchains.
@@ -455,21 +481,24 @@ class Job:
             self.origin = origin
             return folder
 
+        def require_compiler(root):
+            selected = probe(root / "bin", "Cache" if self.origin == "Installed" else self.origin)
+            if not selected:
+                raise ValueError(f"Cannot run the compiler in {root}.")
+            return selected
+
         if getattr(self.opt, "compiler_root", None):
             if not WIN:
                 raise ValueError("Select an installed Linux compiler bin directory.")
             root = self.opt.compiler_root
-            self.chosen_install("compiler", root, ["bin/g++.exe", "bin/gcc.exe", "bin/ar.exe"])
-            selected = probe(root / "bin", self.origin)
-            if not selected:
-                raise ValueError(f"Cannot run the compiler in {root}.")
-            return selected
+            self.chosen_install("compiler", root, COMPILER_FILES)
+            return require_compiler(root)
         if self.opt.compiler:
             selected = probe(self.opt.compiler.resolve(), "Custom")
             if not selected:
                 raise ValueError("Custom compiler failed. Choose a compatible x86_64 GCC/MinGW bin directory or choose Use Automatic in the folder picker.")
             return selected
-        root = self.opt.cache / PACKAGES["compiler"]["folder"]
+        root = self.opt.cache / self.packages["compiler"]["folder"]
         for entry in ([] if getattr(self.opt, "compiler_version", None) else original.split(os.pathsep)):
             folder = Path(entry.strip().strip('"'))
             selected = probe(folder, "Cache" if folder == root / "bin" else "System")
@@ -477,12 +506,9 @@ class Job:
                 return selected
         if not WIN:
             raise RuntimeError("Install a working x86_64 g++, gcc and ar (build-essential on Debian/Ubuntu).")
-        self.install("compiler", root, ["bin/g++.exe", "bin/gcc.exe", "bin/ar.exe"])
+        self.install("compiler", root, COMPILER_FILES)
         seen.discard(root / "bin")
-        selected = probe(root / "bin", "Cache" if self.origin == "Installed" else self.origin)
-        if not selected:
-            raise ValueError(f"Cannot run the compiler in {root}.")
-        return selected
+        return require_compiler(root)
 
     def check_scons(self, folder):
         # Check the isolated interpreter used by the build, not a global SCons.
@@ -494,40 +520,42 @@ class Job:
                 env=self.env, timeout=20, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
             raise ValueError(f"SCons import failed: {(e.output or b'')[-384:].decode(errors='replace')}") from e
-        if version.strip() != LOCK["scons"].encode():
-            raise ValueError(f"Expected SCons {LOCK['scons']} in {folder}")
+        expected = self.packages["scons"]["label"].split()[-1]
+        if version.strip() != expected.encode():
+            raise ValueError(f"Expected SCons {expected} in {folder}")
 
-    def prepare_sdk(self, root):
+    def check_sdk(self, folder):
+        expected = self.packages["sdk"].get("api_sha256", LOCK["godot_cpp"]["api_sha256"])
+        if digest(folder / "gdextension/extension_api.json") != expected:
+            raise ValueError("API mismatch. Use the godot-cpp commit in dependencies.json.")
+
+    def prepare(self, name, root):
+        """Validate or install the selected dependency and publish its final path."""
         self.check()
-        sdk = getattr(self.opt, "sdk", None) or root / PACKAGES["sdk"].get("project_folder", "godot-cpp")
-        self.begin("sdk")
-        def validate_sdk(folder):
-            if digest(folder / "gdextension/extension_api.json") != LOCK["godot_cpp"]["api_sha256"]:
-                raise ValueError("API mismatch. Use the godot-cpp commit in dependencies.json.")
-        if getattr(self.opt, "sdk", None):
-            self.chosen_install("sdk", sdk, PACKAGES["sdk"]["required"], validate_sdk)
+        self.begin(name)
+        if name == "compiler":
+            folder = self.compiler()
         else:
-            self.install("sdk", sdk, PACKAGES["sdk"]["required"], validate_sdk)
-        self.verified(sdk)
-        self.say(f"Bindings   {PACKAGES['sdk']['label']} stable  •  x86_64  •  single precision")
-        return sdk
-
-    def prepare_scons(self):
-        scons = self.opt.cache / PACKAGES["scons"]["folder"]
-        self.begin("scons")
-        if getattr(self.opt, "scons", None):
-            scons = self.opt.scons
-            self.chosen_install("scons", scons, PACKAGES["scons"]["required"], self.check_scons)
-        else:
-            self.install("scons", scons, PACKAGES["scons"]["required"], self.check_scons)
-        self.verified(scons)
-        return scons
+            pkg = self.packages[name]
+            selected = getattr(self.opt, name, None)
+            validate = self.check_sdk if name == "sdk" else self.check_scons
+            if selected:
+                folder = selected
+                self.chosen_install(name, folder, pkg["required"], validate)
+            else:
+                folder = (root / pkg.get("project_folder", "godot-cpp") if name == "sdk"
+                          else self.opt.cache / pkg["folder"])
+                self.install(name, folder, pkg["required"], validate)
+        self.verified(folder)
+        if name == "sdk":
+            self.say(f"Bindings   {self.packages['sdk']['label']} stable  •  x86_64  •  single precision")
+        return folder
 
     def build(self, root):
-        sdk = self.prepare_sdk(root)
-        scons = self.prepare_scons()
+        sdk = self.prepare("sdk", root)
+        scons = self.prepare("scons", root)
         (self.opt.job / "building").touch()
-        self.say(f"Building template_debug with {PACKAGES['scons']['label']}.")
+        self.say(f"Building template_debug with {self.packages['scons']['label']}.")
         cache = self.opt.cache / "build"
         safe_dir(cache)
         project_id = hashlib.sha256(os.fsencode(self.opt.project.resolve())).hexdigest()[:20]
@@ -585,11 +613,10 @@ class Job:
             raise ValueError("v0.1 targets Windows and Linux.")
         if self.active == "python":
             label = "Python " + platform.python_version()
-            if getattr(self.opt, "python_version", None) and label != PACKAGES["python"]["label"]:
-                raise ValueError(f"Expected {PACKAGES['python']['label']}, found {label}.")
+            if getattr(self.opt, "python_version", None) and label != self.packages["python"]["label"]:
+                raise ValueError(f"Expected {self.packages['python']['label']}, found {label}.")
             publish_file(self.opt.job / "python.name", label.encode())
-            self.event("Verified", "Installed", Path(sys.executable).parent)
-            self.active = None
+            self.verified(Path(sys.executable).parent)
             self.say(f"Python     {sys.version.split()[0]}  •  {sys.executable}")
         if getattr(self.opt, "inspect", False):
             # Only probe explicit paths. Never enter install/repair or build code.
@@ -605,33 +632,14 @@ class Job:
         only = getattr(self.opt, "only", None)
         if only:
             safe_dir(self.opt.cache)
-            if only == "compiler":
-                self.begin("compiler")
-                self.verified(self.compiler())
-            elif only == "scons":
-                self.prepare_scons()
-            elif only == "sdk":
-                if not self.opt.sdk:
-                    raise ValueError("Select an SDK destination.")
-                self.prepare_sdk(root)
+            if only == "sdk" and not self.opt.sdk:
+                raise ValueError("Select an SDK destination.")
+            if only != "python":
+                self.prepare(only, root)
             return
-        if root.is_symlink() or (hasattr(root, "is_junction") and root.is_junction()):
-            raise ValueError("Refusing linked native_game folder.")
-        if root.exists():
-            expected = ["dependencies.json", "game.gdextension", "SConstruct", "src/cpp_hello.h",
-                        "src/cpp_hello.cpp", "src/register_types.cpp", "src/register_types.h"]
-            if not all((root / f).is_file() for f in expected):
-                raise ValueError("Existing native_game is not the starter project. Nothing overwritten.")
-            for f in ("dependencies.json", "game.gdextension"):
-                if (root / f).read_text("utf-8") != (TEMPLATE / (f + (".in" if f.endswith("extension") else ""))).read_text("utf-8"):
-                    raise ValueError(f"Custom {f} detected. Use the manual build to preserve its configuration.")
-            for name in ("src", "bin", "godot-cpp", ".staging"):
-                path = root / name
-                if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
-                    raise ValueError(f"Refusing linked folder: {path}")
+        validate_project(root)
         safe_dir(self.opt.cache)
-        self.begin("compiler")
-        self.verified(self.compiler())
+        self.prepare("compiler", root)
         if root.exists():
             self.build(root)
         else:
@@ -647,7 +655,7 @@ class Job:
         self.say(f"Verified and installed {root / 'bin' / LIB}")
 
 
-def main():
+def parse_options():
     parser = argparse.ArgumentParser()
     for flag in ("project", "job", "cache", "godot", "compiler"):
         parser.add_argument("--" + flag, type=lambda s: Path(s).absolute(), required=flag != "compiler")
@@ -668,15 +676,18 @@ def main():
     for key, options in versions.items():
         parser.add_argument("--" + key + "-version", choices=options)
     opt = parser.parse_args()
+    opt.packages = PACKAGES.copy()
     for key, options in versions.items():
         selection = getattr(opt, key + "_version")
         if selection:
             if key in ("python", "compiler") and not WIN:
                 parser.error("Portable toolchains require Windows x86_64.")
-            PACKAGES[key].update(options[selection])
-    LOCK["scons"] = PACKAGES["scons"]["label"].split()[-1]
-    if "api_sha256" in PACKAGES["sdk"]:
-        LOCK["godot_cpp"]["api_sha256"] = PACKAGES["sdk"]["api_sha256"]
+            opt.packages[key] = PACKAGES[key] | options[selection]
+    return opt
+
+
+def main():
+    opt = parse_options()
     safe_dir(opt.job)
     start = time.monotonic()
     status = "error"
@@ -696,7 +707,7 @@ def main():
                     diagnostics.flush()
                     job.say(f"{type(error).__name__} • {error}")
                     job.event("Unverified", "Cancelled" if isinstance(error, InterruptedError) else
-                              "Test failed" if getattr(job, "validation_failed", False) else "Failed")
+                              "Test failed" if job.validation_failed else "Failed")
                 job.say(f"Elapsed {time.monotonic() - start:.1f} s")
         except Exception:
             traceback.print_exc(file=diagnostics)

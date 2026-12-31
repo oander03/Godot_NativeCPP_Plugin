@@ -1,4 +1,4 @@
-# NativeC++ v0.1.9.6
+﻿# NativeC++ v0.1.9.7
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
@@ -57,10 +57,11 @@ From this addon directory, run the following with Python 3.9+.
 
 ```sh
 python -B tests/test_setup.py
+python tests/smoke.py --godot "/absolute/path/to/Godot" --dialog
 python tests/smoke.py --godot "/absolute/path/to/Godot"
 ```
 
-The second command runs a real build in a temporary project. It downloads prerequisites unless you append --cache followed by a populated cache directory. It exercises the setup button, disables and reenables the plugin, then deletes the temporary addon and runs a separate game process. See TESTING.md for results and limitations.
+The first command checks the Python worker. The second checks both dialog layouts and catalog behavior offline in disposable projects. The third runs a real build, cancels and retries the initial Python probe, disables and re-enables the plugin, then launches the game after removing the temporary addon. It downloads prerequisites unless you pass **--cache** with a populated directory. Add **--custom-folders** to test external SDK and SCons locations.
 
 ## Dependency status
 

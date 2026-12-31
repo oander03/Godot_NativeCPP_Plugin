@@ -216,616 +216,264 @@
     "3.12.0": {
       "folder": "python-3.12.0",
       "label": "Python 3.12.0",
-      "required": [
-        "python.exe",
-        "python312.dll",
-        "python312.zip",
-        "python312._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "c87f000e3dae1a572e98e81daeb622f8bc6f22664093fc9c70989b5f0018d49b",
       "url": "https://www.python.org/ftp/python/3.12.0/python-3.12.0-embed-amd64.zip"
     },
     "3.12.1": {
       "folder": "python-3.12.1",
       "label": "Python 3.12.1",
-      "required": [
-        "python.exe",
-        "python312.dll",
-        "python312.zip",
-        "python312._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "7a77c7471f5ceee88831a29b9460eddd784adf31b0230f188149ef0c588642d1",
       "url": "https://www.python.org/ftp/python/3.12.1/python-3.12.1-embed-amd64.zip"
     },
     "3.12.2": {
       "folder": "python-3.12.2",
       "label": "Python 3.12.2",
-      "required": [
-        "python.exe",
-        "python312.dll",
-        "python312.zip",
-        "python312._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "144ee3fa0c4171f98ec554ac01bb44ee1e895d154609f143b1d20b52c3fe383e",
       "url": "https://www.python.org/ftp/python/3.12.2/python-3.12.2-embed-amd64.zip"
     },
     "3.12.3": {
       "folder": "python-3.12.3",
       "label": "Python 3.12.3",
-      "required": [
-        "python.exe",
-        "python312.dll",
-        "python312.zip",
-        "python312._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "38b265fc0612027a126ae54d2485101f041b61893e41ef4f421dee6ac618a99e",
       "url": "https://www.python.org/ftp/python/3.12.3/python-3.12.3-embed-amd64.zip"
     },
     "3.12.4": {
       "folder": "python-3.12.4",
       "label": "Python 3.12.4",
-      "required": [
-        "python.exe",
-        "python312.dll",
-        "python312.zip",
-        "python312._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "15fea3c9367653a85086fe37216b4d1a1c78688fa5e1587e1db0b0f658856564",
       "url": "https://www.python.org/ftp/python/3.12.4/python-3.12.4-embed-amd64.zip"
     },
     "3.12.5": {
       "folder": "python-3.12.5",
       "label": "Python 3.12.5",
-      "required": [
-        "python.exe",
-        "python312.dll",
-        "python312.zip",
-        "python312._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "54d4a758fbc87bd425a32b2f390077e6e8c2c0155d9907739240322ee84e44ab",
       "url": "https://www.python.org/ftp/python/3.12.5/python-3.12.5-embed-amd64.zip"
     },
     "3.12.6": {
       "folder": "python-3.12.6",
       "label": "Python 3.12.6",
-      "required": [
-        "python.exe",
-        "python312.dll",
-        "python312.zip",
-        "python312._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "a86a2e28870967745d255cc597d1e4d19ae79e65e927cdc324baa0256202231c",
       "url": "https://www.python.org/ftp/python/3.12.6/python-3.12.6-embed-amd64.zip"
     },
     "3.12.7": {
       "folder": "python-3.12.7",
       "label": "Python 3.12.7",
-      "required": [
-        "python.exe",
-        "python312.dll",
-        "python312.zip",
-        "python312._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "0d57bb6cb078b74d23dbfe91f77d6780d45bed328911609f1f7ee2ba1606bf44",
       "url": "https://www.python.org/ftp/python/3.12.7/python-3.12.7-embed-amd64.zip"
     },
     "3.12.8": {
       "folder": "python-3.12.8",
       "label": "Python 3.12.8",
-      "required": [
-        "python.exe",
-        "python312.dll",
-        "python312.zip",
-        "python312._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "8d3f33be9eb810f23c102f08475af2854e50484b8e4e06275e937be61ce3d2fb",
       "url": "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip"
     },
     "3.12.9": {
       "folder": "python-3.12.9",
       "label": "Python 3.12.9",
-      "required": [
-        "python.exe",
-        "python312.dll",
-        "python312.zip",
-        "python312._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "615861fb801e8b04c847598db4e1e46e4b046295017caa37cb5486dde72b5865",
       "url": "https://www.python.org/ftp/python/3.12.9/python-3.12.9-embed-amd64.zip"
     },
     "3.13.0": {
       "folder": "python-3.13.0",
       "label": "Python 3.13.0",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "01c32d0737432240adcf0bbc1d32327f0976d3a1e1427774bc8febc8f1c03111",
       "url": "https://www.python.org/ftp/python/3.13.0/python-3.13.0-embed-amd64.zip"
     },
     "3.13.1": {
       "folder": "python-3.13.1",
       "label": "Python 3.13.1",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "7b7923ff0183a8b8fca90f6047184b419b108cb437f75fc1c002f9d2f8bcec16",
       "url": "https://www.python.org/ftp/python/3.13.1/python-3.13.1-embed-amd64.zip"
     },
     "3.13.10": {
       "folder": "python-3.13.10",
       "label": "Python 3.13.10",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "e0780912ee37496035bfc81120cc18a0d93921842012d5e83a71b42110452965",
       "url": "https://www.python.org/ftp/python/3.13.10/python-3.13.10-embed-amd64.zip"
     },
     "3.13.11": {
       "folder": "python-3.13.11",
       "label": "Python 3.13.11",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "1ec066fb61ba5e8c73e29e048cd07c26850f74585e3a116005135b31b8004890",
       "url": "https://www.python.org/ftp/python/3.13.11/python-3.13.11-embed-amd64.zip"
     },
     "3.13.12": {
       "folder": "python-3.13.12",
       "label": "Python 3.13.12",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "76f238f606250c87c6beac75dccd35ee99070a13490555936abb6cb64ecce3d0",
       "url": "https://www.python.org/ftp/python/3.13.12/python-3.13.12-embed-amd64.zip"
     },
     "3.13.13": {
       "folder": "python-3.13.13",
       "label": "Python 3.13.13",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "8766a8775746235e23cf5aee5027ab1060bb981d93110577adcf3508aa0cbd55",
       "url": "https://www.python.org/ftp/python/3.13.13/python-3.13.13-embed-amd64.zip"
     },
     "3.13.14": {
       "folder": "python-3.13.14",
       "label": "Python 3.13.14",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "90b4e5b9898b72d744650524bff92377c367f44bd5fbd09e3148656c080ad907",
       "url": "https://www.python.org/ftp/python/3.13.14/python-3.13.14-embed-amd64.zip"
     },
     "3.13.15": {
       "folder": "python-3.13.15",
       "label": "Python 3.13.15",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "d1f04d990aee1253d8569e8e5104e30fa9f5fa830899f14843448872d936a2cf",
       "url": "https://www.python.org/ftp/python/3.13.15/python-3.13.15-embed-amd64.zip"
     },
     "3.13.16": {
       "folder": "python-3.13.16",
       "label": "Python 3.13.16",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "97dae5274cc54867065e8d5a3226e48c35017ed332a0fdb0e27d5b5821961297",
       "url": "https://www.python.org/ftp/python/3.13.16/python-3.13.16-embed-amd64.zip"
     },
     "3.13.17": {
       "folder": "python-3.13.17",
       "label": "Python 3.13.17",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38",
       "url": "https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip"
     },
     "3.13.2": {
       "folder": "python-3.13.2",
       "label": "Python 3.13.2",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "1e803610b140cbf69dfa2ceaaeb39651bef75a239c381289e827c30862a27b93",
       "url": "https://www.python.org/ftp/python/3.13.2/python-3.13.2-embed-amd64.zip"
     },
     "3.13.3": {
       "folder": "python-3.13.3",
       "label": "Python 3.13.3",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "59ff76e16e6597de47474fb22be69e7191a89116910d728ab735079b078e52db",
       "url": "https://www.python.org/ftp/python/3.13.3/python-3.13.3-embed-amd64.zip"
     },
     "3.13.4": {
       "folder": "python-3.13.4",
       "label": "Python 3.13.4",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "514ca14ec356ecb7749a7c0a1ef1eac9fd9c67d57af4812cb1f0822b0d3a85e8",
       "url": "https://www.python.org/ftp/python/3.13.4/python-3.13.4-embed-amd64.zip"
     },
     "3.13.5": {
       "folder": "python-3.13.5",
       "label": "Python 3.13.5",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "7d2650fd9d1b9d002d4a315d5f354247fd6a44f30517c7ef577b08f57a0fb6d9",
       "url": "https://www.python.org/ftp/python/3.13.5/python-3.13.5-embed-amd64.zip"
     },
     "3.13.6": {
       "folder": "python-3.13.6",
       "label": "Python 3.13.6",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "d6ab71980c0be5809f2a0edd991e28d999e7ac971dc3b6da676dc2f80eac41dd",
       "url": "https://www.python.org/ftp/python/3.13.6/python-3.13.6-embed-amd64.zip"
     },
     "3.13.7": {
       "folder": "python-3.13.7",
       "label": "Python 3.13.7",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "f6cca216a359be84797cabb54149ce5e062afb16cc7567eb7fc51cacb2d86b65",
       "url": "https://www.python.org/ftp/python/3.13.7/python-3.13.7-embed-amd64.zip"
     },
     "3.13.8": {
       "folder": "python-3.13.8",
       "label": "Python 3.13.8",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "3de305b550bdc582f7c31a0f286f5b08c453ae5628ef2800a1bb1f86a42b746c",
       "url": "https://www.python.org/ftp/python/3.13.8/python-3.13.8-embed-amd64.zip"
     },
     "3.13.9": {
       "folder": "python-3.13.9",
       "label": "Python 3.13.9",
-      "required": [
-        "python.exe",
-        "python313.dll",
-        "python313.zip",
-        "python313._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "91d828c2da3a029b41699e918674a0cb379c02cf20dab9c501306885f837402a",
       "url": "https://www.python.org/ftp/python/3.13.9/python-3.13.9-embed-amd64.zip"
     },
     "3.14.0": {
       "folder": "python-3.14.0",
       "label": "Python 3.14.0",
-      "required": [
-        "python.exe",
-        "python314.dll",
-        "python314.zip",
-        "python314._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "8d4d3590c10449d78aa4375f534e6d5f3027d67fdc362dd1a882279db6f90fdf",
       "url": "https://www.python.org/ftp/python/3.14.0/python-3.14.0-embed-amd64.zip"
     },
     "3.14.1": {
       "folder": "python-3.14.1",
       "label": "Python 3.14.1",
-      "required": [
-        "python.exe",
-        "python314.dll",
-        "python314.zip",
-        "python314._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "0e613b6c5f332ce3278b6250d56ab0bdbbbacb61b9028b9b0865efe80fca1529",
       "url": "https://www.python.org/ftp/python/3.14.1/python-3.14.1-embed-amd64.zip"
     },
     "3.14.10": {
       "folder": "python-3.14.10",
       "label": "Python 3.14.10",
-      "required": [
-        "python.exe",
-        "python314.dll",
-        "python314.zip",
-        "python314._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159",
       "url": "https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip"
     },
     "3.14.11": {
       "folder": "python-3.14.11",
       "label": "Python 3.14.11",
-      "required": [
-        "python.exe",
-        "python314.dll",
-        "python314.zip",
-        "python314._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964",
       "url": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip"
     },
     "3.14.2": {
       "folder": "python-3.14.2",
       "label": "Python 3.14.2",
-      "required": [
-        "python.exe",
-        "python314.dll",
-        "python314.zip",
-        "python314._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "f05e28d161c6b15af64a7cb7f08b4a22b3a6b03eee71baee24ea557b3bdd5798",
       "url": "https://www.python.org/ftp/python/3.14.2/python-3.14.2-embed-amd64.zip"
     },
     "3.14.3": {
       "folder": "python-3.14.3",
       "label": "Python 3.14.3",
-      "required": [
-        "python.exe",
-        "python314.dll",
-        "python314.zip",
-        "python314._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "ad4961a479dedbeb7c7d113253f8db1b1935586b73c27488712beec4f2c894e6",
       "url": "https://www.python.org/ftp/python/3.14.3/python-3.14.3-embed-amd64.zip"
     },
     "3.14.4": {
       "folder": "python-3.14.4",
       "label": "Python 3.14.4",
-      "required": [
-        "python.exe",
-        "python314.dll",
-        "python314.zip",
-        "python314._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "cda80a9b1e75c0f1b4f9872ca1b417f0d19bce32facc811aea9180e70fad5fb9",
       "url": "https://www.python.org/ftp/python/3.14.4/python-3.14.4-embed-amd64.zip"
     },
     "3.14.5": {
       "folder": "python-3.14.5",
       "label": "Python 3.14.5",
-      "required": [
-        "python.exe",
-        "python314.dll",
-        "python314.zip",
-        "python314._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "ba6bd811c4eedb19195cf275770ef127e893d63701e24152606e2cb76f6d876a",
       "url": "https://www.python.org/ftp/python/3.14.5/python-3.14.5-embed-amd64.zip"
     },
     "3.14.6": {
       "folder": "python-3.14.6",
       "label": "Python 3.14.6",
-      "required": [
-        "python.exe",
-        "python314.dll",
-        "python314.zip",
-        "python314._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "df901e84a896ff1ee720ad03377e0c8d8c2244fda79808aeeaff6316df1cb75c",
       "url": "https://www.python.org/ftp/python/3.14.6/python-3.14.6-embed-amd64.zip"
     },
     "3.14.7": {
       "folder": "python-3.14.7",
       "label": "Python 3.14.7",
-      "required": [
-        "python.exe",
-        "python314.dll",
-        "python314.zip",
-        "python314._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "d297e5ff019966817ad8502465176139f2d3d840fa4ed84b13bed399a6ab1f15",
       "url": "https://www.python.org/ftp/python/3.14.7/python-3.14.7-embed-amd64.zip"
     },
     "3.14.8": {
       "folder": "python-3.14.8",
       "label": "Python 3.14.8",
-      "required": [
-        "python.exe",
-        "python314.dll",
-        "python314.zip",
-        "python314._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "a93abe456ab01bd96d7a085b3cdb6566b3063f4241360d114142fbdb07f0a310",
       "url": "https://www.python.org/ftp/python/3.14.8/python-3.14.8-embed-amd64.zip"
     },
     "3.14.9": {
       "folder": "python-3.14.9",
       "label": "Python 3.14.9",
-      "required": [
-        "python.exe",
-        "python314.dll",
-        "python314.zip",
-        "python314._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "3c01d7cfc666f746a6f064f60fb2156ab0ec464d3d738ab796371a46a9bb24a2",
       "url": "https://www.python.org/ftp/python/3.14.9/python-3.14.9-embed-amd64.zip"
     },
     "3.15.0": {
       "folder": "python-3.15.0",
       "label": "Python 3.15.0",
-      "required": [
-        "python.exe",
-        "python315.dll",
-        "python315.zip",
-        "python315._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "a6999bcbcbe56f937159ef79c2630260eca99f65f7860bc5cd20430324079a44",
       "url": "https://www.python.org/ftp/python/3.15.0/python-3.15.0-embed-amd64.zip"
     },
     "3.15.1": {
       "folder": "python-3.15.1",
       "label": "Python 3.15.1",
-      "required": [
-        "python.exe",
-        "python315.dll",
-        "python315.zip",
-        "python315._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "352e232f25b5120508f11a6dfc1bd9076d3e70c30977d552a63338838c2ae8fb",
       "url": "https://www.python.org/ftp/python/3.15.1/python-3.15.1-embed-amd64.zip"
     },
     "3.15.2": {
       "folder": "python-3.15.2",
       "label": "Python 3.15.2",
-      "required": [
-        "python.exe",
-        "python315.dll",
-        "python315.zip",
-        "python315._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "d012f3aa29cf07436dae8aea1fec0fd195c2612a0b059b1f915ae0afb9ad1f62",
       "url": "https://www.python.org/ftp/python/3.15.2/python-3.15.2-embed-amd64.zip"
     },
     "3.15.3": {
       "folder": "python-3.15.3",
       "label": "Python 3.15.3",
-      "required": [
-        "python.exe",
-        "python315.dll",
-        "python315.zip",
-        "python315._pth",
-        "_ssl.pyd",
-        "_hashlib.pyd"
-      ],
       "sha256": "7a81e95e5d28752c0a22b3eb6511738ce22749c78d58785bcd41678477b1be50",
       "url": "https://www.python.org/ftp/python/3.15.3/python-3.15.3-embed-amd64.zip"
     },

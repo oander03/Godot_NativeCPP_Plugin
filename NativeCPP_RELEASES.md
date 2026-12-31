@@ -1,8 +1,8 @@
-# NativeC++ release history
+﻿# NativeC++ release history
 
 Formerly C++ Scripting. Covers 39 archived builds across 28 versions, newest version first. Within a version, named revisions appear in the order they shipped.
 
-## 0.1.9.6
+## 0.1.9.7
 
 - **Rename** — Renamed the plugin, Tools command, window, documentation, test references and verification markers. Moved the addon to `addons/native_cpp` and the default cache to `native_cpp/0.1`. Imported prior settings, version choices, folders and Offline preference, and reused existing downloads.
 

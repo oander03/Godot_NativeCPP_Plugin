@@ -27,6 +27,18 @@ class SetupTests(unittest.TestCase):
         self.job = installer.Job(self.opt, io.StringIO())
         (self.root / "project.godot").write_text("config_version=5\n")
 
+    def test_package_versions_are_local_to_one_job(self):
+        args = ["setup.py", "--project", str(self.root), "--job", str(self.root),
+                "--cache", str(self.root), "--godot", "godot"]
+        with patch.object(sys, "argv", args + ["--sdk-version", "4.4.1", "--scons-version", "4.8.1"]):
+            older = installer.parse_options()
+        with patch.object(sys, "argv", args):
+            default = installer.parse_options()
+        self.assertEqual(older.packages["sdk"]["project_folder"], "godot-cpp-4.4.1")
+        self.assertEqual(older.packages["scons"]["label"], "SCons 4.8.1")
+        self.assertEqual(default.packages, json.loads((installer.HERE / "packages.json").read_text()))
+        self.assertEqual(older.packages["sdk"]["required"], default.packages["sdk"]["required"])
+
     def test_live_output_while_child_is_running(self):
         # The child cannot finish until its stdout AND stderr have been published.
         script = """
