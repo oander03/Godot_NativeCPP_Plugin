@@ -27,6 +27,7 @@ var folders := {}
 var reveal_folder := OS.shell_show_in_file_manager
 var table_header: TreeItem
 var header_box := StyleBoxFlat.new()
+var hover_box := StyleBoxFlat.new()
 var hovered: TreeItem
 var row_tip: Panel
 var tip_label: Label
@@ -95,7 +96,7 @@ func _dependencies(layout: VBoxContainer) -> void:
 		dependencies.set_column_expand_ratio(col, [29, 33, 19, 19][col])
 	# A regular row keeps the header aligned with the same cell padding and font.
 	table_header = _table_row(root)
-	dependencies.draw.connect(_draw_headers)
+	dependencies.draw.connect(_draw_table)
 	for col in range(4):
 		table_header.set_text(col, ["Dependency", "Status", "Elapsed", "Location"][col])
 	for key in DEPS:
@@ -111,8 +112,7 @@ func _table_row(root: TreeItem) -> TreeItem:
 	var item := dependencies.create_item(root)
 	for col in range(4):
 		item.set_selectable(col, false)
-		if col >= 2:
-			item.set_text_alignment(col, HORIZONTAL_ALIGNMENT_CENTER)
+		item.set_text_alignment(col, HORIZONTAL_ALIGNMENT_LEFT)
 	return item
 
 
@@ -162,15 +162,10 @@ func _hide_row_tip() -> void:
 func _show_row_tip() -> void:
 	if not hovered or not window.visible:
 		return
-	var name_text := hovered.get_text(0)
-	var path := _folder(hovered)
-	var text := name_text + " · " + hovered.get_text(1)
-	if not path.is_empty():
-		text = "Click to open the %s folder.\n%s" % [name_text, path]
-	elif hovered.get_text(1) == "Downloaded":
-		text = "The %s folder is unavailable." % name_text
-	elif hovered.get_text(1) == "Unverified":
-		text += " · " + str(hovered.get_metadata(1))
+	if _folder(hovered).is_empty():
+		_hide_row_tip()
+		return
+	var text := "Click to open folder location"
 	var font := tip_label.get_theme_font("font")
 	var size := tip_label.get_theme_font_size("font_size")
 	var natural := font.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
@@ -209,21 +204,15 @@ func _hover(item: TreeItem) -> void:
 		item = null
 	if hovered == item:
 		return
-	if hovered:
-		for col in range(4):
-			hovered.set_custom_bg_color(col, Color.TRANSPARENT)
 	hovered = item
+	dependencies.queue_redraw()
 	if not item:
 		_hide_row_tip()
 	elif row_tip.visible:
 		_show_row_tip()
 	dependencies.mouse_default_cursor_shape = Control.CURSOR_ARROW
-	if item:
-		var tint := Color(dependencies.get_theme_color("accent_color", "Editor"), 0.18)
-		for col in range(4):
-			item.set_custom_bg_color(col, tint)
-		if not _folder(item).is_empty():
-			dependencies.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if item and not _folder(item).is_empty():
+		dependencies.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
 
 func _table_input(event: InputEvent) -> void:
@@ -233,7 +222,7 @@ func _table_input(event: InputEvent) -> void:
 		if hovered:
 			if row_tip.visible:
 				_position_row_tip()
-			elif tip_delay.is_stopped():
+			elif tip_delay.is_stopped() and dependencies.mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND:
 				tip_delay.start()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		_hide_row_tip()
@@ -281,7 +270,6 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 		downloaded_this_run = true
 		display = "Unpacking"
 	item.set_text(1, display)
-	item.set_metadata(1, detail)
 	_style_status(item)
 	item.set_text(2, "—" if seconds < 0 else ("<0.01 s" if seconds < 0.005 else "%.2f s" % seconds))
 	var location := "—"
@@ -454,8 +442,8 @@ func _section_icon(parent: HBoxContainer) -> TextureRect:
 	return icon
 
 
-func _header_rect(col: int) -> Rect2:
-	var cell := dependencies.get_item_area_rect(table_header, col)
+func _cell_rect(item: TreeItem, col: int) -> Rect2:
+	var cell := dependencies.get_item_area_rect(item, col)
 	var gap := dependencies.get_theme_stylebox("panel").content_margin_top
 	# Split the gap across neighbors, leaving a full inset at the outer edges.
 	var left := floorf(gap / 2) if col > 0 else gap - cell.position.x
@@ -463,16 +451,35 @@ func _header_rect(col: int) -> Rect2:
 	return cell.grow_individual(-left, 0, -right, -gap)
 
 
-func _draw_headers() -> void:
+func _row_divider(item: TreeItem) -> Rect2:
+	var row := dependencies.get_item_area_rect(item, 0)
+	var inset := dependencies.get_theme_stylebox("panel").content_margin_top
+	return Rect2(inset, row.end.y - 1, dependencies.size.x - 2 * inset, 1)
+
+
+func _hover_rect(item: TreeItem) -> Rect2:
+	var row := dependencies.get_item_area_rect(item, 0)
+	var divider := _row_divider(item)
+	var padding := roundf(divider.position.x / 2)
+	return Rect2(divider.position.x, row.position.y + padding, divider.size.x, row.size.y - divider.size.y - 2 * padding)
+
+
+func _draw_table() -> void:
+	# Share divider coordinates with the highlight so the visible gaps stay equal.
+	var guide := dependencies.get_theme_color("guide_color")
+	dependencies.draw_rect(_row_divider(table_header), guide)
+	for item in rows.values():
+		if item.get_next() != null:
+			dependencies.draw_rect(_row_divider(item), guide)
+	if hovered:
+		dependencies.draw_style_box(hover_box, _hover_rect(hovered))
 	var font := dependencies.get_theme_font("font")
 	var size := dependencies.get_theme_font_size("font_size")
 	var ink := dependencies.get_theme_color("font_color")
 	for col in range(4):
-		var rect := _header_rect(col)
+		var rect := _cell_rect(table_header, col)
 		dependencies.draw_style_box(header_box, rect)
-		var x := rect.position.x
-		if col < 2:
-			x += dependencies.get_theme_stylebox("panel").content_margin_left
+		var x := dependencies.get_item_area_rect(table_header, col).position.x + dependencies.get_theme_constant("inner_item_margin_left")
 		var baseline := rect.get_center().y + (font.get_ascent(size) - font.get_descent(size)) / 2
 		dependencies.draw_string(font, Vector2(x, roundf(baseline)), table_header.get_text(col), table_header.get_text_alignment(col), rect.end.x - x, size, ink)
 
@@ -483,28 +490,57 @@ func _style_table(theme: Theme) -> void:
 	var ink := theme.get_color("font_color", "Editor")
 	var frame := StyleBoxFlat.new()
 	frame.bg_color = base.darkened(0.15)
-	frame.border_color = base.lerp(ink, 0.16)
 	frame.set_corner_radius_all(roundi(9 * scale))
-	frame.set_border_width_all(maxi(1, roundi(scale)))
 	frame.content_margin_left = roundi(8 * scale)
 	frame.content_margin_right = frame.content_margin_left
 	frame.content_margin_top = roundi(4 * scale)
 	frame.content_margin_bottom = frame.content_margin_top
 	dependencies.add_theme_stylebox_override("panel", frame)
+	dependencies.add_theme_constant_override("inner_item_margin_left", roundi(8 * scale))
 	header_box.bg_color = base.lerp(ink, 0.05)
 	header_box.set_corner_radius_all(roundi(5 * scale))
+	hover_box.set_corner_radius_all(header_box.corner_radius_top_left)
+	hover_box.bg_color = Color(theme.get_color("accent_color", "Editor"), 0.18)
 	for col in range(4):
 		table_header.set_custom_color(col, Color.TRANSPARENT)
 	# Hover is handled across the whole row, with no persistent selection.
 	for style in ["hovered", "hovered_dimmed", "selected", "selected_focus", "cursor", "cursor_unfocused"]:
 		dependencies.add_theme_stylebox_override(style, StyleBoxEmpty.new())
-	dependencies.add_theme_constant_override("draw_guides", 1)
+	dependencies.add_theme_constant_override("draw_guides", 0)
 	dependencies.add_theme_color_override("guide_color", Color(ink, 0.09))
+
+
+# A native Button centers its caption but pins its icon to the edge.
+# Center the two together while keeping input and feedback on the whole button.
+func _center_toolbar_button(button: Button) -> void:
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.accessibility_name = button.text
+	var content := HBoxContainer.new()
+	content.alignment = BoxContainer.ALIGNMENT_CENTER
+	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.add_child(content)
+	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var icon := TextureRect.new()
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	content.add_child(icon)
+	var caption := Label.new()
+	caption.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	caption.text = button.text
+	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_child(caption)
+	button.text = ""
+	button.draw.connect(func():
+		var state: String = ["", "_pressed", "_hover", "_disabled", "_hover_pressed"][button.get_draw_mode()]
+		caption.self_modulate = button.get_theme_color("font" + state + "_color")
+		icon.self_modulate = button.get_theme_color("icon" + ("_normal" if state == "" else state) + "_color")
+	)
 
 
 func _style_toolbar(theme: Theme, accent: Color, dark: bool) -> void:
 	var base := theme.get_color("base_color", "Editor")
 	var active := base.darkened(0.30) if dark else Color.WHITE.lerp(accent, 0.13)
+	var highlighted := active.lerp(accent, 0.32) if dark else active.lerp(accent, 0.23)
 	var normal := theme.get_stylebox("normal", "Button")
 	for state in ["pressed", "hover_pressed"]:
 		# Copy the native geometry so pressing a button never moves its label.
@@ -514,9 +550,14 @@ func _style_toolbar(theme: Theme, accent: Color, dark: bool) -> void:
 			box.set_corner_radius_all(roundi(4 * EditorInterface.get_editor_scale()))
 			for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
 				box.set_content_margin(side, normal.get_margin(side))
-		box.bg_color = active if state == "pressed" else active.lerp(accent, 0.09)
+		box.bg_color = active if state == "pressed" else highlighted
 		box.draw_center = true
 		box.border_color = box.bg_color
+		if state == "hover_pressed":
+			for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+				box.set_content_margin(side, normal.get_margin(side))
+			box.set_border_width_all(maxi(1, roundi(EditorInterface.get_editor_scale())))
+			box.border_color = accent
 		for button in offline.get_parent().get_children():
 			button.add_theme_stylebox_override(state, box)
 			button.add_theme_color_override("font_" + state + "_color", accent)
@@ -549,7 +590,16 @@ func _refresh_theme() -> void:
 		"sdk": Color("7fd3ee") if dark else Color("087493"),
 		"scons": Color("bca5ff") if dark else Color("7446b7"),
 	}
-	offline.icon = _tool_icon("offline", theme.get_color("font_color", "Editor"), size)
+	for button: Button in offline.get_parent().get_children():
+		var content := button.get_child(0) as HBoxContainer
+		var icon := content.get_child(0) as TextureRect
+		var caption := content.get_child(1) as Label
+		icon.texture = _tool_icon("offline", theme.get_color("font_color", "Editor"), size) if button == offline else theme.get_icon(button_icons[button], "EditorIcons")
+		content.add_theme_constant_override("separation", button.get_theme_constant("h_separation"))
+		caption.add_theme_color_override("font_color", Color.WHITE)
+		caption.add_theme_font_override("font", button.get_theme_font("font"))
+		caption.add_theme_font_size_override("font_size", button.get_theme_font_size("font_size"))
+		button.custom_minimum_size = content.get_combined_minimum_size() + button.get_theme_stylebox("normal").get_minimum_size()
 	for key in rows:
 		var item: TreeItem = rows[key]
 		item.set_icon(0, _tool_icon(key, colors[key], size))
@@ -560,10 +610,11 @@ func _refresh_theme() -> void:
 	output.add_theme_font_size_override("font_size", theme.get_font_size(face + "_size", "EditorFonts"))
 	status.add_theme_color_override("font_color", theme.get_color("accent_color", "Editor"))
 	for button in button_icons:
-		button.icon = theme.get_icon(button_icons[button], "EditorIcons")
+		if button.get_parent() != offline.get_parent():
+			button.icon = theme.get_icon(button_icons[button], "EditorIcons")
 
 
-func _apply_spacing(layout: VBoxContainer, toolbar: HFlowContainer, footer: HBoxContainer) -> void:
+func _apply_spacing(layout: VBoxContainer, toolbar: HBoxContainer) -> void:
 	# Keep the editor's control styles, with one scaled gap between controls.
 	var gap := 2 * roundi(4 * EditorInterface.get_editor_scale())
 	var panel := EditorInterface.get_editor_theme().get_stylebox("panel", "AcceptDialog").duplicate() as StyleBox
@@ -573,11 +624,7 @@ func _apply_spacing(layout: VBoxContainer, toolbar: HFlowContainer, footer: HBox
 	window.add_theme_constant_override("buttons_separation", gap)
 	for box in [layout, summary.get_parent(), advanced, status.get_parent()]:
 		box.add_theme_constant_override("separation", gap)
-	# AcceptDialog inserts a zero-width spacer after Close, creating two gaps.
-	footer.add_theme_constant_override("separation", gap >> 1)
-	start.get_parent().add_theme_constant_override("separation", gap)
-	toolbar.add_theme_constant_override("h_separation", gap)
-	toolbar.add_theme_constant_override("v_separation", gap)
+	toolbar.add_theme_constant_override("separation", gap)
 	separator.add_theme_constant_override("separation", 1)
 	# Avoid adding the theme's internal label margins to the gap.
 	var empty := StyleBoxEmpty.new()
@@ -587,7 +634,7 @@ func _apply_spacing(layout: VBoxContainer, toolbar: HFlowContainer, footer: HBox
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup  ·  0.1.6.5"
+	window.title = "C++ Setup  ·  0.1.6.6"
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().tooltip_text = "Close this window. An active build will keep running."
 	window.exclusive = false
@@ -614,7 +661,7 @@ func _create_window() -> void:
 	summary.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	subtitle = _label(layout, "Detects the C++ dependencies your project needs and installs any that are missing.")
 	_dependencies(layout)
-	var row := HFlowContainer.new()
+	var row := HBoxContainer.new()
 	layout.add_child(row)
 	offline = Button.new()
 	offline.toggle_mode = true
@@ -643,6 +690,8 @@ func _create_window() -> void:
 		OS.shell_open(path if DirAccess.dir_exists_absolute(path) else ProjectSettings.globalize_path("res://"))
 	)
 	row.add_child(open_project)
+	for button: Button in row.get_children():
+		_center_toolbar_button(button)
 	advanced = BoxContainer.new()
 	layout.add_child(advanced)
 	advanced.visible = false
@@ -657,6 +706,7 @@ func _create_window() -> void:
 	layout.add_child(log_header)
 	log_icon = _section_icon(log_header)
 	var caption := Label.new()
+	caption.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 	caption.text = "Build log"
 	caption.theme_type_variation = "HeaderSmall"
 	log_header.add_child(caption)
@@ -680,30 +730,24 @@ func _create_window() -> void:
 	output.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	output.custom_minimum_size.y = 50 * EditorInterface.get_editor_scale()
 	layout.add_child(output)
-	var footer := window.get_ok_button().get_parent() as HBoxContainer
-	footer.alignment = BoxContainer.ALIGNMENT_END
-	window.get_ok_button().size_flags_horizontal = Control.SIZE_SHRINK_END
-	for item in footer.get_children(true):
-		if item is Control and not item is Button:
-			item.size_flags_horizontal = Control.SIZE_SHRINK_END
-	var actions := HBoxContainer.new()
-	footer.add_child(actions)
-	start = Button.new()
-	start.text = "Set Up & Build"
+	# Use the native dialog spacers and platform order, keeping Close as the safe default.
+	start = window.add_button("Set Up & Build", not DisplayServer.get_swap_cancel_ok())
 	start.tooltip_text = "Install missing tools and test the C++ build. Only build projects you trust."
 	button_icons[start] = "Play"
-	actions.add_child(start)
 	start.pressed.connect(_begin)
 	cancel = Button.new()
 	cancel.text = "Cancel build"
 	cancel.tooltip_text = "Stop the current download or build."
 	button_icons[cancel] = "Stop"
-	actions.add_child(cancel)
+	# Keep the optional stop action beside Build without adding another spacer.
+	var footer := start.get_parent()
+	footer.add_child(cancel)
+	footer.move_child(cancel, start.get_index() + 1)
 	cancel.pressed.connect(_cancel)
 	cancel.visible = false
 	var refresh := func():
 		_refresh_theme()
-		_apply_spacing(layout, row, footer)
+		_apply_spacing(layout, row)
 	refresh.call()
 	layout.theme_changed.connect(refresh)
 

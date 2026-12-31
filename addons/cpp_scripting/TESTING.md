@@ -1,4 +1,4 @@
-# v0.1.6.5 implementation notes
+# v0.1.6.6 implementation notes
 
 ## Scope and decisions
 
@@ -54,7 +54,7 @@ Godot 4.8 headless Linux checks covered layout, toggling tool paths, 12-hour tim
 
 ## 0.1.6.1 Dependency Installer
 
-The four-column layout, status labels, offline toggle mode and right-aligned actions were checked with simulated 640×480 and 1600×900 editor viewports in Godot 4.8 on Linux.
+The four-column layout, status labels, offline toggle mode and toolbar controls were checked with simulated 640×480 and 1600×900 editor viewports in Godot 4.8 on Linux.
 
 ## 0.1.6.2 Visual update
 
@@ -81,3 +81,7 @@ Each heading has a rounded background. The dialog test checks the top, outer and
 Godot 4.8 input tests exercised press and release on all four toolbar buttons with folder launches disconnected. The default dark theme used #424242 at rest, #1d1d1d when selected and #222831 when selected under the pointer. The divider uses a one-pixel theme-colored line.
 
 Headless Linux tests in Godot 4.5 and 4.8 checked tooltip delay, pointer tracking, wrapping, switching rows, dismissal, button descriptions and compact layout. The 4.8 cached build test verified CppHello and ran the scene without the addon. All 15 Python tests passed. Native Windows rendering has not been verified.
+
+## 0.1.6.6 Table and hover feedback
+
+Godot 4.8 headless checks cover full-width toolbar layout, centered icons and labels, left alignment, one full-width hover highlight with equal clearance above and below, selected button hover styling and the single-line tooltip for both short and long paths. Rows with no available folder do not show a click prompt.

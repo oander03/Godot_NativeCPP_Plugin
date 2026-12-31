@@ -49,23 +49,34 @@ func _test_dialog() -> void:
 						return
 					bottom = rect.end.y
 			var close := window.get_ok_button().get_global_rect()
-			var last := cancel if cancel.visible else start
-			if window.size.x - last.get_global_rect().end.x != gap or window.size.y - close.end.y != gap:
+			var build := start.get_global_rect()
+			var panel := dependencies.get_theme_stylebox("panel") as StyleBoxFlat
+			if panel.border_width_bottom + panel.border_width_top + panel.border_width_left + panel.border_width_right != 0 or rows.scons.get_next() != null:
 				get_tree().quit(16)
 				return
-			if cancel.visible and cancel.get_global_rect().position.x - start.get_global_rect().end.x != gap:
+			if cancel.visible and cancel.get_global_rect().position.x < build.end.x:
 				get_tree().quit(15)
 				return
-			if close.position.y - bottom != gap or start.get_global_rect().position.x - close.end.x != gap:
+			if close.position.y - bottom != gap or close.intersects(build) or (build.position.x < close.position.x) != DisplayServer.get_swap_cancel_ok():
 				get_tree().quit(13)
 				return
 			var right := 0.0
+			var target_width := (dependencies.size.x - 3 * gap) / 4.0
 			for button in offline.get_parent().get_children():
 				var rect := (button as Button).get_global_rect()
+				var content := button.get_child(0) as HBoxContainer
+				var group := content.get_child(0).get_global_rect() as Rect2
+				group = group.merge(content.get_child(1).get_global_rect())
+				if absf(rect.size.x - target_width) > 1.0 or absf(group.get_center().x - rect.get_center().x) > 0.5:
+					get_tree().quit(21)
+					return
 				if rect.position.x - right != gap:
 					get_tree().quit(14)
 					return
 				right = rect.end.x
+			if right != dependencies.get_global_rect().end.x:
+				get_tree().quit(22)
+				return
 			if output.get_parent().size.y > scroll.size.y or dependencies.get_item_area_rect(rows.scons).end.y > dependencies.size.y:
 				get_tree().quit(9)
 				return
@@ -98,7 +109,8 @@ func _test_dialog() -> void:
 		get_tree().quit(18)
 		return
 	var icon_size := EditorInterface.get_editor_theme().get_icon("Tools", "EditorIcons").get_size()
-	if offline.icon == null or offline.icon.get_size() != icon_size:
+	var offline_icon := offline.get_child(0).get_child(0) as TextureRect
+	if offline_icon.texture == null or offline_icon.texture.get_size() != icon_size:
 		get_tree().quit(10)
 		return
 	for item in rows.values():
@@ -114,11 +126,11 @@ func _test_rows() -> bool:
 		for state in ["pressed", "hover_pressed"]:
 			if button.get_theme_color("font_" + state + "_color") != accent or button.get_theme_color("icon_" + state + "_color") != accent:
 				return false
-	var gap := _header_rect(0).position.y
+	var gap := _cell_rect(table_header, 0).position.y
 	var edge := 0.0
 	for col in range(4):
-		var box := _header_rect(col)
-		if box.position.x - edge != gap or box.position.y != gap or box.size.y != _header_rect(0).size.y:
+		var box := _cell_rect(table_header, col)
+		if box.position.x - edge != gap or box.position.y != gap or box.size.y != _cell_rect(table_header, 0).size.y:
 			return false
 		edge = box.end.x
 	if dependencies.size.x - edge != gap or header_box.corner_radius_top_left <= 0:
@@ -144,7 +156,18 @@ func _test_rows() -> bool:
 				return false
 			motion.position = cell.get_center()
 			dependencies.gui_input.emit(motion)
-			if hovered != item or not is_equal_approx(item.get_custom_bg_color(col).a, 0.18):
+			if item.get_text_alignment(col) != HORIZONTAL_ALIGNMENT_LEFT or table_header.get_text_alignment(col) != HORIZONTAL_ALIGNMENT_LEFT:
+				return false
+			var highlight := _hover_rect(item)
+			var above := _row_divider(item.get_prev())
+			var below := _row_divider(item)
+			if highlight.position.y - above.end.y != below.position.y - highlight.end.y or highlight.position.y <= above.end.y:
+				return false
+			if highlight.position.x != gap or highlight.end.x != dependencies.size.x - gap or not highlight.has_point(cell.get_center()):
+				return false
+			if hover_box.corner_radius_top_left != header_box.corner_radius_top_left:
+				return false
+			if hovered != item or not is_equal_approx(hover_box.bg_color.a, 0.18):
 				return false
 			click.position = motion.position
 			dependencies.gui_input.emit(click)
@@ -155,7 +178,7 @@ func _test_rows() -> bool:
 		if not reveals.is_empty():
 			return false
 	dependencies.mouse_exited.emit()
-	if hovered != null or rows.scons.get_custom_bg_color(0).a != 0:
+	if hovered != null:
 		return false
 	_state("sdk", "Verified", "From cache")
 	if downloaded_this_run or _load_notice(true) != "Build verified." or _load_notice(false).begins_with("Reopen"):
@@ -180,6 +203,9 @@ func _test_feedback() -> bool:
 		if button.toggle_mode != (button == toggle or button == offline):
 			return false
 		var normal := button.get_theme_stylebox("normal") as StyleBoxFlat
+		var highlighted := button.get_theme_stylebox("hover_pressed") as StyleBoxFlat
+		if highlighted.border_width_top < 1 or highlighted.bg_color == button.get_theme_stylebox("pressed").bg_color:
+			return false
 		for state in ["pressed", "hover_pressed"]:
 			var box := button.get_theme_stylebox(state) as StyleBoxFlat
 			if not box or not box.draw_center or box.bg_color == normal.bg_color or box.get_minimum_size() != normal.get_minimum_size():
@@ -192,9 +218,9 @@ func _test_feedback() -> bool:
 	if row_tip.visible or tip_delay.is_stopped():
 		return false
 	await get_tree().create_timer(tip_delay.wait_time + 0.12).timeout
-	if not row_tip.visible or not tip_label.text.contains(folders.python):
+	if not row_tip.visible or tip_label.text != "Click to open folder location":
 		return false
-	if tip_label.get_line_count() != 2 or tip_label.size.y < 2 * tip_label.get_line_height() or tip_label.size.y > 3 * tip_label.get_line_height():
+	if tip_label.get_line_count() != 1:
 		return false
 	var initial := row_tip.position
 	motion.position.x += 10
@@ -206,18 +232,18 @@ func _test_feedback() -> bool:
 	dependencies.gui_input.emit(motion)
 	for frame in range(3):
 		await get_tree().process_frame
-	if not tip_label.text.contains("SCons") or not Rect2(Vector2.ZERO, Vector2(window.size)).encloses(row_tip.get_global_rect()):
-		return false
-	if tip_label.size.y >= 2 * tip_label.get_line_height():
+	if row_tip.visible or not tip_delay.is_stopped():
 		return false
 	var long_path := ProjectSettings.globalize_path("res://").path_join("tool-path-test-" + str(Time.get_ticks_usec()) + "abc".repeat(26))
 	if DirAccess.make_dir_absolute(long_path) != OK:
 		return false
 	folders.scons = long_path
 	_state("scons", "Verified", "Installed")
+	dependencies.gui_input.emit(motion)
+	await get_tree().create_timer(tip_delay.wait_time + 0.12).timeout
 	for frame in range(3):
 		await get_tree().process_frame
-	var fits := tip_label.get_line_count() > 2 and Rect2(Vector2.ZERO, Vector2(window.size)).encloses(row_tip.get_global_rect())
+	var fits := row_tip.visible and tip_label.text == "Click to open folder location" and Rect2(Vector2.ZERO, Vector2(window.size)).encloses(row_tip.get_global_rect())
 	DirAccess.remove_absolute(long_path)
 	if not fits:
 		return false
