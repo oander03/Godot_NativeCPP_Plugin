@@ -46,6 +46,13 @@ func _process(delta: float) -> void:
 					live_updates += 1
 					previous_count = count
 				return
+			# Reopening should retain the working fallback, not the first broken PATH entry.
+			var verified: Dictionary = plugin.folders.duplicate()
+			plugin._inventory()
+			if verified != plugin.folders:
+				push_error("Reopening changed a verified dependency folder")
+				get_tree().quit(11)
+				return
 			print("LIVE_UPDATES ", live_updates)
 			var log_text := FileAccess.get_file_as_string(plugin.job.path_join("output.log"))
 			if live_updates < 2 or not plugin.output.text.contains(log_text):

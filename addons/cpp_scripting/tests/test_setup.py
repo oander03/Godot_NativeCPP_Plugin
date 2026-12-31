@@ -150,10 +150,144 @@ print('finished', flush=True)
         with self.assertRaisesRegex(ValueError, "linked"):
             self.job.execute()
 
+    def test_sdk_missing_header_preserves_project(self):
+        sdk = self.stage / "godot-cpp"
+        for item in installer.PACKAGES["sdk"]["required"]:
+            if not item.endswith("gdextension_interface.h"):
+                (sdk / item).parent.mkdir(parents=True, exist_ok=True)
+                (sdk / item).write_bytes(b"keep")
+        with self.assertRaisesRegex(ValueError, "gdextension_interface.h"):
+            self.job.build(self.stage)
+        self.assertEqual((sdk / "SConstruct").read_bytes(), b"keep")
+
+    def test_partial_cache_preserved_without_wheel(self):
+        dest = self.root / "scons"
+        dest.mkdir()
+        (dest / "old").write_bytes(b"original")
+        with self.assertRaises(FileNotFoundError):
+            self.job.install("scons", dest, ["missing"])
+        self.assertEqual((dest / "old").read_bytes(), b"original")
+
+    def test_empty_module_repaired_from_local_wheel(self):
+        dest = self.root / "scons"
+        dest.mkdir()
+        (dest / "entry").touch()
+        with zipfile.ZipFile(self.zip, "w") as z:
+            z.writestr("entry", b"restored")
+        pkg = {"url": "https://example.org/test.zip", "sha256": installer.digest(self.zip)}
+        with patch.dict(installer.PACKAGES, {"scons": pkg}):
+            self.job.begin("scons")
+            self.job.install("scons", dest, ["entry"])
+        self.assertEqual((dest / "entry").read_bytes(), b"restored")
+        self.assertTrue(next(self.root.glob("scons.backup-*/entry")).is_file())
+
+    def test_wrong_scons_version(self):
+        (self.stage / "SCons").mkdir()
+        (self.stage / "SCons/__init__.py").write_text('__version__="4.8.0"')
+        (self.stage / "SCons/Script.py").write_text("# stub")
+        with self.assertRaisesRegex(ValueError, "Expected SCons"):
+            self.job.check_scons(self.stage)
+
+    def test_bad_download_does_not_replace_existing_archive(self):
+        self.opt.offline = False
+        self.zip.write_bytes(b"old")
+        pkg = {"url": "https://example.org/test.zip", "sha256": "0" * 64}
+        response = io.BytesIO(b"bad")
+        response.status, response.headers = 200, {}
+        with patch.dict(installer.PACKAGES, {"scons": pkg}), patch.object(installer.urllib.request, "build_opener") as opener:
+            opener.return_value.open.return_value = response
+            with self.assertRaisesRegex(ValueError, "discarded"):
+                self.job.archive("scons")
+        self.assertEqual(self.zip.read_bytes(), b"old")
+        self.assertFalse(list(self.root.glob("*.part")))
+
+    def test_bad_cache_replaced_only_after_verification(self):
+        self.opt.offline = False
+        self.zip.write_bytes(b"old")
+        pkg = {"url": "https://example.org/test.zip", "sha256": installer.hashlib.sha256(b"new").hexdigest()}
+        response = io.BytesIO(b"new")
+        response.status, response.headers = 200, {"Content-Length": "3"}
+        with patch.dict(installer.PACKAGES, {"scons": pkg}), patch.object(installer.urllib.request, "build_opener") as opener:
+            opener.return_value.open.return_value = response
+            self.assertEqual(self.job.archive("scons").read_bytes(), b"new")
+
+    def test_broken_custom_compiler_never_falls_back(self):
+        self.opt.compiler = self.stage
+        with self.assertRaisesRegex(ValueError, "Custom compiler failed"):
+            self.job.compiler()
+
+    @unittest.skipIf(os.name == "nt", "Linux executable fixtures")
+    def test_link_failure_falls_back_once(self):
+        self.opt.compiler = None
+        good = self.root / "valid bin"
+        good.mkdir()
+        for folder in [self.stage, good]:
+            for tool in ("g++", "gcc", "ar"):
+                binary = folder / tool
+                binary.write_text("#!/bin/sh\necho x86_64-linux-gnu\n")
+                binary.chmod(0o755)
+        self.job.env["PATH"] = f'{self.stage}:{self.stage}:"{good}"'
+        def fake_link(args, directory, timeout):
+            if Path(args[0]).parent == self.stage:
+                raise RuntimeError("cannot link")
+            (directory / "check.exe").touch()
+        with patch.object(self.job, "run", side_effect=fake_link) as link:
+            self.assertEqual(self.job.compiler(), good)
+            self.assertEqual(link.call_count, 2)
+        self.assertEqual(self.job.env["PATH"].split(":")[0], str(good))
+
+    def test_transient_log_lock_preserves_offset(self):
+        path = self.root / "output.log"
+        path.write_bytes(b"hello\n")
+        with patch.object(Path, "open", side_effect=PermissionError("locked")):
+            self.job.publish()
+        self.assertEqual(self.job.offset, 0)
+        self.job.publish()
+        self.assertEqual((self.root / "terminal-0.txt").read_bytes(), b"hello\n")
+
+    def test_windows_cache_fallback_with_mixed_targets(self):
+        cached = self.root / installer.PACKAGES["compiler"]["folder"] / "bin"
+        cached.mkdir(parents=True)
+        for folder in (self.stage, cached):
+            for name in ("g++.exe", "gcc.exe", "ar.exe"):
+                (folder / name).write_bytes(b"fixture")
+                (folder / name).chmod(0o755)
+        self.opt.compiler = None
+        self.job.env["PATH"] = str(self.stage)
+        self.job.begin("compiler")
+        def machine(args, **kwargs):
+            if Path(args[0]) == self.stage / "gcc.exe":
+                return b"i686-w64-mingw32"
+            return b"x86_64-w64-windows-gnu"
+        def link(args, directory, timeout):
+            (directory / "check.exe").write_bytes(b"linked")
+        with patch.object(installer, "WIN", True), patch.object(installer.subprocess, "check_output", side_effect=machine), \
+                patch.object(installer.subprocess, "run"), patch.object(self.job, "run", side_effect=link):
+            self.assertEqual(self.job.compiler(), cached)
+            self.assertEqual(self.job.origin, "Cache")
+
+    def test_repair_rollback_on_promotion_failure(self):
+        dest = self.root / "scons"
+        dest.mkdir()
+        (dest / "original").write_text("keep")
+        with zipfile.ZipFile(self.zip, "w") as z:
+            z.writestr("entry", b"valid")
+        pkg = {"url": "https://example.org/test.zip", "sha256": installer.digest(self.zip)}
+        rename = Path.rename
+        def fail_promotion(source, target):
+            if source.name == "unpack":
+                raise OSError("simulated rename failure")
+            return rename(source, target)
+        with patch.dict(installer.PACKAGES, {"scons": pkg}), patch.object(Path, "rename", fail_promotion):
+            with self.assertRaisesRegex(OSError, "simulated"):
+                self.job.install("scons", dest, ["entry"])
+        self.assertEqual((dest / "original").read_text(), "keep")
+
     def test_api_mismatch(self):
         sdk = self.stage / "godot-cpp"
-        (sdk / "gdextension").mkdir(parents=True)
-        (sdk / "SConstruct").touch()
+        for item in installer.PACKAGES["sdk"]["required"]:
+            (sdk / item).parent.mkdir(parents=True, exist_ok=True)
+            (sdk / item).write_bytes(b"present")
         (sdk / "gdextension/extension_api.json").write_text("{}")
         with self.assertRaisesRegex(ValueError, "API mismatch"):
             self.job.build(self.stage)

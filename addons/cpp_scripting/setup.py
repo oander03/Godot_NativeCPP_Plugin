@@ -24,6 +24,7 @@ PACKAGES = json.loads((HERE / "packages.json").read_text("utf-8"))
 WIN = os.name == "nt"
 HOST = "windows" if WIN else "linux"
 LIB = "libgame." + HOST + ".template_debug.x86_64." + ("dll" if WIN else "so")
+LOCK = json.loads((TEMPLATE / "dependencies.json").read_text("utf-8"))
 MIB = 1024 * 1024
 
 
@@ -50,6 +51,7 @@ def extract(archive, target, check, sdk_root=None):
             raise ValueError("Archive exceeds package limits.")
         if shutil.disk_usage(target).free < size + 32 * MIB:
             raise OSError(f"Insufficient space to unpack {archive.name}.")
+        root = target.resolve()
         for i in entries:
             check()
             parts = i.filename.rstrip("/").split("/")
@@ -66,7 +68,7 @@ def extract(archive, target, check, sdk_root=None):
                 if not parts or parts[0] == "test":
                     continue
             dest = target.joinpath(*parts)
-            if target.resolve() not in dest.resolve().parents:
+            if root not in dest.resolve().parents:
                 raise ValueError("Archive entry left staging directory.")
             if i.is_dir():
                 dest.mkdir(parents=True, exist_ok=True)
@@ -125,9 +127,12 @@ class Job:
         path = self.opt.job / "output.log"
         if not path.is_file():
             return
-        with path.open("rb") as source:
-            source.seek(self.offset)
-            data = source.read()
+        try:
+            with path.open("rb") as source:
+                source.seek(self.offset)
+                data = source.read()
+        except PermissionError:
+            return  # A transient Windows file lock must not kill a running build.
         end = data.rfind(b"\n") + 1
         if not end:
             return
@@ -178,10 +183,12 @@ class Job:
             raise ValueError(f"Refusing linked package: {path}")
         if path.exists():
             self.say(f"Verifying {filename}")
-            if digest(path) != package["sha256"]:
-                raise ValueError(f"Checksum mismatch. Move {path} out of the cache and retry.")
-            self.origin = "From cache"
-            return path
+            if retry_busy(lambda: digest(path)) == package["sha256"]:
+                self.origin = "From cache"
+                return path
+            if self.opt.offline:
+                raise ValueError(f"Checksum mismatch for {path}. Disable Offline to download a fresh copy.")
+            self.say("Cached checksum mismatch. Fetching a verified replacement.")
         if self.opt.offline:
             raise FileNotFoundError(f"Offline mode requires {path}")
         self.event("Downloading")
@@ -208,6 +215,7 @@ class Job:
                     raise OSError("Incomplete download. Retry setup.")
             if digest(temp_file) != package["sha256"]:
                 raise ValueError(f"Checksum mismatch for {filename}. Download discarded.")
+            self.check()
             retry_busy(lambda: temp_file.replace(path))
         finally:
             with contextlib.suppress(OSError):
@@ -216,14 +224,27 @@ class Job:
         self.event("Downloaded", self.origin)
         return path
 
-    def install(self, name, dest, required):
+    def install(self, name, dest, required, validate=None):
         if dest.is_symlink():
             raise ValueError(f"Refusing linked installation: {dest}")
-        if dest.exists():
+        def verify(base):
+            for item in required:
+                file = base / item
+                if not file.is_file() or file.stat().st_size == 0:
+                    raise ValueError(f"Incomplete {name}: missing or empty {file}")
+            if validate:
+                validate(base)
+
+        repair = dest.exists()
+        if repair:
             safe_dir(dest)
-            if not all((dest / item).is_file() for item in required):
-                raise ValueError(f"Incomplete {name} in {dest}. Move it aside and retry.")
-            return dest
+            try:
+                verify(dest)
+                return dest
+            except ValueError as error:
+                if name not in ("scons", "compiler"):
+                    raise ValueError(f"{error}. Move {dest} aside and retry.") from error
+                self.say(f"{error}. Restoring {name} from the pinned package.")
         archive = self.archive(name)
         self.event("Unpacking", self.origin)
         self.say(f"Unpacking {archive.name}")
@@ -234,12 +255,23 @@ class Job:
                     sdk_root=PACKAGES["sdk"]["folder"] if name == "sdk" else None)
             if name == "compiler":
                 base /= PACKAGES[name]["folder"]
-            if not all((base / item).is_file() for item in required):
-                raise ValueError(f"Unexpected {name} layout.")
+            verify(base)
             if name == "sdk":
                 (base / ".gdignore").touch()
             self.check()
-            retry_busy(lambda: base.rename(dest))
+            # Preserve a damaged installation until its replacement has passed validation.
+            if repair:
+                backup = dest.with_name(dest.name + ".backup-" + Path(temp).name)
+                retry_busy(lambda: dest.rename(backup))
+
+            try:
+                retry_busy(lambda: base.rename(dest))
+            except OSError:
+                if repair and not dest.exists():
+                    retry_busy(lambda: backup.rename(dest))
+                raise
+            if repair:
+                self.say(f"Previous cache saved at {backup}")
         return dest
 
     def run(self, args, cwd, timeout=3600):
@@ -272,64 +304,95 @@ class Job:
         self.check()
 
     def compiler(self):
-        def find(folder):
-            for tool in ("g++", "gcc", "ar"):
-                if not shutil.which(tool, path=str(folder)):
-                    return False
-            exe = shutil.which("g++", path=str(folder))
+        # A matching target alone does not prove the linker or C++ headers work.
+        seen = set()
+        original = self.env.get("PATH", "")
+
+        def probe(folder, origin):
+            self.check()
+            folder = Path(folder)
+            if not folder.is_absolute() or folder in seen:
+                return None
+            seen.add(folder)
+            tools = [folder / (t + (".exe" if WIN else "")) for t in ("g++", "gcc", "ar")]
+            if not all(t.is_file() and os.access(t, os.X_OK) for t in tools):
+                return None
+            cxx, gcc, ar = map(str, tools)
+            self.env["PATH"] = str(folder) + os.pathsep + original
             try:
-                triple = subprocess.check_output([exe, "-dumpmachine"], timeout=8,
-                                                  stderr=subprocess.STDOUT, env=self.env).decode().strip()
-            except (OSError, subprocess.SubprocessError, UnicodeError):
-                return False
-            if not triple.startswith("x86_64") or not (
-                ("mingw" in triple or "windows-gnu" in triple) if WIN else "linux" in triple
-            ):
-                return False
-            if self.origin == "Installed":
-                self.origin = "Custom" if self.opt.compiler else (
-                    "Cache" if Path(folder).resolve() == (self.opt.cache / PACKAGES["compiler"]["folder"] / "bin").resolve() else "System")
-            self.say(f"Compiler   {exe}  ({triple})")
-            self.env["PATH"] = str(folder) + os.pathsep + self.env.get("PATH", "")
-            return True
+                targets = [subprocess.check_output(
+                    [cmd, "-dumpmachine"], timeout=8, stderr=subprocess.DEVNULL,
+                    env=self.env, stdin=subprocess.DEVNULL).decode().strip() for cmd in (cxx, gcc)]
+                triple = targets[0]
+                if (triple != targets[1] or not triple.startswith("x86_64-") or not
+                        (("mingw" in triple or "windows-gnu" in triple) if WIN else "linux" in triple)):
+                    raise ValueError(f"incompatible targets {targets}")
+                with tempfile.TemporaryDirectory(dir=self.opt.job) as temp:
+                    p = Path(temp)
+                    (p / "check.cpp").write_text(
+                        '#include <string>\n#include <optional>\nstatic_assert(sizeof(void*) == 8);\n'
+                        'int main(){ std::optional<std::string> s("ok"); return s->size()!=2; }\n')
+                    self.run([cxx, "-std=c++17", "check.cpp", "-o", "check.exe"], p, 45)
+                    if not (p / "check.exe").is_file():
+                        raise ValueError("compiler produced no executable")
+                    subprocess.run([ar, "--version"], check=True, timeout=8, env=self.env,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+            except InterruptedError:
+                raise
+            except (ValueError, OSError, subprocess.SubprocessError, RuntimeError) as error:
+                self.env["PATH"] = original
+                self.say(f"Skipping {folder}: {error}")
+                return None
+            self.say(f"Compiler   {cxx}  ({triple})")
+            self.origin = origin
+            return folder
 
         if self.opt.compiler:
-            if not find(self.opt.compiler.resolve()):
-                raise ValueError("Choose the bin directory of a compatible x86_64 GCC/MinGW toolchain.")
-        else:
-            for folder in self.env.get("PATH", "").split(os.pathsep):
-                if folder and Path(folder).is_absolute() and find(folder):
-                    break
-            else:
-                if not WIN:
-                    raise RuntimeError("Install g++, gcc and ar (build-essential on Debian/Ubuntu).")
-                root = self.opt.cache / PACKAGES["compiler"]["folder"]
-                self.install("compiler", root, ["bin/g++.exe", "bin/gcc.exe", "bin/ar.exe"])
-                if not find(root / "bin"):
-                    raise ValueError(f"Cannot run the compiler in {root}.")
-        with tempfile.TemporaryDirectory(dir=self.opt.job) as temp:
-            p = Path(temp)
-            (p / "check.cpp").write_text(
-                '#include <string>\n#include <optional>\nstatic_assert(sizeof(void*) == 8);\n'
-                'int main(){ std::optional<std::string> s("ok"); return s->size()!=2; }\n')
-            exe = shutil.which("g++", path=self.env["PATH"])
-            self.run([exe, "-std=c++17", "check.cpp", "-o", "check.exe"], p, 45)
+            selected = probe(self.opt.compiler.resolve(), "Custom")
+            if not selected:
+                raise ValueError("Custom compiler failed. Choose a compatible x86_64 GCC/MinGW bin directory or clear Custom Paths.")
+            return selected
+        root = self.opt.cache / PACKAGES["compiler"]["folder"]
+        for entry in original.split(os.pathsep):
+            folder = Path(entry.strip().strip('"'))
+            selected = probe(folder, "Cache" if folder == root / "bin" else "System")
+            if selected:
+                return selected
+        if not WIN:
+            raise RuntimeError("Install a working x86_64 g++, gcc and ar (build-essential on Debian/Ubuntu).")
+        self.install("compiler", root, ["bin/g++.exe", "bin/gcc.exe", "bin/ar.exe"])
+        seen.discard(root / "bin")
+        selected = probe(root / "bin", "Cache" if self.origin == "Installed" else self.origin)
+        if not selected:
+            raise ValueError(f"Cannot run the compiler in {root}.")
+        return selected
 
-        return Path(exe).parent
+    def check_scons(self, folder):
+        # Check the isolated interpreter used by the build, not a global SCons.
+        code = ("import sys;sys.path.insert(0,sys.argv[1]);import SCons.Script;"
+                "print(SCons.__version__)")
+        try:
+            version = subprocess.check_output(
+                [sys.executable, "-I", "-B", "-c", code, str(folder)], cwd=self.opt.job,
+                env=self.env, timeout=20, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+            raise ValueError(f"SCons import failed: {(e.output or b'')[-384:].decode(errors='replace')}") from e
+        if version.strip() != LOCK["scons"].encode():
+            raise ValueError(f"Expected SCons {LOCK['scons']} in {folder}")
 
     def build(self, root):
         self.check()
         sdk = root / "godot-cpp"
         self.begin("sdk")
-        self.install("sdk", sdk, ["SConstruct", "gdextension/extension_api.json"])
-        lock = json.loads((TEMPLATE / "dependencies.json").read_text("utf-8"))
-        if digest(sdk / "gdextension/extension_api.json") != lock["godot_cpp"]["api_sha256"]:
-            raise ValueError("API mismatch. Use the godot-cpp commit in dependencies.json.")
+        def validate_sdk(folder):
+            if digest(folder / "gdextension/extension_api.json") != LOCK["godot_cpp"]["api_sha256"]:
+                raise ValueError("API mismatch. Use the godot-cpp commit in dependencies.json.")
+        self.install("sdk", sdk, PACKAGES["sdk"]["required"], validate_sdk)
         self.verified(sdk)
         self.say("Bindings   godot-cpp 4.5 stable  •  x86_64  •  single precision")
         scons = self.opt.cache / PACKAGES["scons"]["folder"]
         self.begin("scons")
-        self.install("scons", scons, ["SCons/__main__.py", "SCons/Script/__init__.py"])
+        self.install("scons", scons, PACKAGES["scons"]["required"], self.check_scons)
         self.verified(scons)
         (self.opt.job / "building").touch()
         self.say("Building template_debug with SCons 4.9.1. First builds take longer.")
@@ -354,11 +417,14 @@ class Job:
             shutil.copyfile(HERE / "templates/probe.gd.txt", probe / "probe.gd")
             shutil.copyfile(root / "game.gdextension", ext / "game.gdextension")
             shutil.copyfile(binary, ext / "bin" / LIB)
+            probe_offset = (self.opt.job / "output.log").stat().st_size
             self.run([str(self.opt.godot), "--headless", "--path", str(probe),
                       "--script", "res://probe.gd"], probe, 60)
         self.log.flush()
-        if b"CPP_SETUP_OK " not in (self.opt.job / "output.log").read_bytes():
-            raise RuntimeError("Godot never confirmed the native node.")
+        with (self.opt.job / "output.log").open("rb") as output:
+            output.seek(probe_offset)
+            if not any(line.startswith(b"CPP_SETUP_OK ") for line in output):
+                raise RuntimeError("Godot never confirmed the native node.")
         with tempfile.TemporaryDirectory(dir=root / ".staging") as temp:
             candidate = Path(temp) / LIB
             shutil.copyfile(binary, candidate)
@@ -372,10 +438,13 @@ class Job:
         root = self.opt.project / "native_game"
         if not (self.opt.project / "project.godot").is_file():
             raise ValueError("Choose a Godot project root.")
-        if sys.version_info < (3, 9) or platform.machine().lower() not in ("amd64", "x86_64"):
+        if sys.version_info < (3, 9) or sys.maxsize <= 2**32 or platform.machine().lower() not in ("amd64", "x86_64"):
             raise ValueError("Use Python 3.9+ on x86_64.")
         if not (sys.platform == "linux" or WIN):
             raise ValueError("v0.1 targets Windows and Linux.")
+        self.event("Verified", "Installed", Path(sys.executable).parent)
+        self.active = None
+        self.say(f"Python     {sys.version.split()[0]}  •  {sys.executable}")
         if root.is_symlink() or (hasattr(root, "is_junction") and root.is_junction()):
             raise ValueError("Refusing linked native_game folder.")
         if root.exists():
@@ -392,9 +461,6 @@ class Job:
                     raise ValueError(f"Refusing linked folder: {path}")
             self.say("Existing starter found. Keeping all source files.")
         safe_dir(self.opt.cache)
-        self.event("Verified", "Installed", Path(sys.executable).parent)
-        self.active = None
-        self.say(f"Python     {sys.version.split()[0]}  •  {sys.executable}")
         self.begin("compiler")
         self.verified(self.compiler())
         if root.exists():

@@ -2,7 +2,15 @@
   "python": {
     "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
     "sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
-    "folder": "python-3.12.10"
+    "folder": "python-3.12.10",
+    "required": [
+      "python.exe",
+      "python312.dll",
+      "python312.zip",
+      "python312._pth",
+      "_ssl.pyd",
+      "_hashlib.pyd"
+    ]
   },
   "compiler": {
     "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20250319/llvm-mingw-20250319-ucrt-x86_64.zip",
@@ -12,11 +20,27 @@
   "scons": {
     "url": "https://files.pythonhosted.org/packages/45/92/50b739021983b131dcacd57aa8b04d31c5acc2e7e0eb4ed4a362f438c6b7/scons-4.9.1-py3-none-any.whl",
     "sha256": "d2db1a22eb6039e97cbbb0106f18f435af033d0aad190299c9688378e2810a5e",
-    "folder": "scons-4.9.1"
+    "folder": "scons-4.9.1",
+    "required": [
+      "SCons/__main__.py",
+      "SCons/__init__.py",
+      "SCons/Script/__init__.py",
+      "SCons/Script/Main.py",
+      "SCons/Environment.py"
+    ]
   },
   "sdk": {
     "url": "https://codeload.github.com/godotengine/godot-cpp/zip/e83fd0904c13356ed1d4c3d09f8bb9132bdc6b77",
     "sha256": "579af30c5f62c1084edb28216788188227d80a583f0114463699ac4edd22140f",
-    "folder": "godot-cpp-e83fd0904c13356ed1d4c3d09f8bb9132bdc6b77"
+    "folder": "godot-cpp-e83fd0904c13356ed1d4c3d09f8bb9132bdc6b77",
+    "required": [
+      "SConstruct",
+      "gdextension/extension_api.json",
+      "gdextension/gdextension_interface.h",
+      "binding_generator.py",
+      "tools/godotcpp.py",
+      "include/godot_cpp/godot.hpp",
+      "src/godot.cpp"
+    ]
   }
 }

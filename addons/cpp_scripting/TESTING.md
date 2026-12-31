@@ -1,4 +1,4 @@
-# v0.1.6.7 implementation notes
+# v0.1.7.0 implementation notes
 
 ## Scope and decisions
 
@@ -8,7 +8,18 @@
 - The staged check runs with the current Godot executable in a temporary project. The main editor uses its filesystem scan to persist library discovery for subsequent game processes. Direct manual loading in the editor raced the scan during development and was removed.
 - A rebuild preserves source edits and replaces the debug binary only after the staged check. Restart after rebuilding. No promise of hot reload or runtime state migration. Code generation for other classes, scene conversion, custom editing and export automation are future work.
 
-## Checks performed
+## 0.1.7.0 checks
+
+Godot 4.8 stable on Linux x86_64, using temporary projects with spaces in their paths.
+
+- All 26 Python tests passed. Cases include corrupt downloads, missing SDK headers, failed cache replacement with rollback, wrong SCons version, explicit overrides, mixed compiler targets and duplicate PATH entries.
+- A clean online install downloaded the pinned SDK and SCons wheel. The editor registered CppHello. A separate game launched after removing the add-on.
+- An offline run placed a failing Python and a compiler with a simulated link failure ahead of working tools. Setup skipped both and restored a deliberately damaged SCons import from the cached wheel. The previous folder was retained. An additional offline run verified the chosen paths survived an inventory refresh. Both games ran without the add-on.
+- A deliberate compiler error left the installed library checksum unchanged. Restoring the source and rebuilding passed the native greeting check.
+- The headless dialog passed the desktop layout check. A separate editor check exercised quoted paths, invalid overrides and preserving unrelated row timings.
+- Both pinned Windows archives passed SHA-256 checks. Their required filenames were present. Windows compiler selection was simulated. Native Windows installation, file locking and process launch still need a Windows test.
+
+## Earlier release checks
 
 | Check | Result |
 |---|---|

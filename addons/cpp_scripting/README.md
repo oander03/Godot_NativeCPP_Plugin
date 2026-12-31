@@ -1,4 +1,4 @@
-# C++ Scripting v0.1.6.7
+# C++ Scripting v0.1.7.0
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
@@ -14,12 +14,12 @@ The first build compiles the bindings. Later builds reuse object files. The tool
 
 ## Requirements and downloads
 
-- **Windows x86_64** uses an existing MinGW-w64 g++ toolchain and Python on PATH where available. If missing, setup fetches portable LLVM-MinGW UCRT 20250319 and CPython 3.12.10. Allow 1.5 GB of free space and a short project path. No Visual Studio installation or system PATH change is required. If an old Python is detected, select a compatible interpreter under Custom Paths.
+- **Windows x86_64** uses an existing MinGW-w64 g++ toolchain and Python on PATH where available. If missing, setup fetches portable LLVM-MinGW UCRT 20250319 and CPython 3.12.10. Allow 1.5 GB of free space and a short project path. No Visual Studio installation or system PATH change is required. Automatic detection skips incompatible Python installations and tries the next candidate.
 - **Linux x86_64** requires an existing Python 3.9+ and GCC toolchain with g++, gcc, ar and a working C++17 linker. The addon does not modify system packages.
 - Both use the pinned SCons 4.9.1 wheel and official godot-cpp 4.5 stable source. The worker verifies downloaded archives against packages.json before extraction. Downloads use python.org, files.pythonhosted.org, GitHub and GitHub's release and source hosts. No third-party toolchain is bundled. Retain upstream notices when distributing any of their components.
-- **Custom Paths** accepts a full path to Python and a compiler bin folder. These choices are local to this project. Only use trusted executables, build files, dependency directories and caches.
+- **Custom Paths** accepts a full path to Python and a compiler bin folder. Pasted paths may include surrounding double quotes. These choices are local to this project. An invalid override stops setup. Clear the field to restore automatic detection. Only use trusted executables, build files, dependency directories and caches.
 - **Offline** uses the existing tool cache. Click **Open Cache** for the location. To provision a fresh machine, copy the archives from a successful setup into the same cache location. Keep the original filenames for Python, LLVM-MinGW and SCons. Name the godot-cpp archive godot-cpp-e83fd0904c13356ed1d4c3d09f8bb9132bdc6b77.zip. The URLs and hashes are in packages.json. Linux needs only the bindings archive and SCons wheel.
-- To repair the cache, close Godot, move the affected package folder and archive aside, and rerun online. To recover a damaged SDK, move native_game/godot-cpp aside first. Setup never resets your existing project sources. If a pinned checksum changes, inspect the upstream package before changing any pin.
+- Setup can restore incomplete cached tools from a verified package. When replacing an incomplete installation, it keeps the old folder as a backup and logs its location. In online mode a damaged archive is replaced only after the new download passes its checksum. If a tool still fails, close Godot, move the affected cache folder aside and retry. To recover a damaged SDK, move native_game/godot-cpp aside first. Setup never resets your existing project sources. If a pinned checksum changes, inspect the upstream package before changing any pin.
 
 ## Build ownership and recovery
 
@@ -50,7 +50,7 @@ Offline and Custom Paths stay highlighted while active. Open Cache and Plugin Fi
 
 The restart reminder only appears when a run downloads a new package and Godot needs to reload the extension. A cached rebuild can still leave the previous native library in the running editor. If you see the old behavior, reopen the project.
 
-The four rows show Python, the C++ compiler, godot-cpp and SCons. Opening the dialog checks local files and the SDK API hash without executing installed tools. Downloaded means the required files were found, including tools already installed on your system. The build action checks the selected Python, tests C++17 compilation and linking, checks SDK files and runs the pinned SCons build. Not Downloaded means no installation was found. Unverified means the check was inconclusive, an installation is incomplete or a cached archive still needs verification.
+The four rows show Python, the C++ compiler, godot-cpp and SCons. Opening the dialog checks local files and the SDK API hash without executing installed tools. Downloaded means the required files were found, including tools already installed on your system. The build action probes 64-bit Python, checks the compiler targets and archiver, compiles and links a C++17 program, verifies the SDK files and checks the SCons import and version. It tries later PATH entries if an automatically detected tool fails. Not Downloaded means no installation was found. Unverified means the check was inconclusive, an installation is incomplete or a cached archive still needs verification.
 
 During setup the active row shows progress and elapsed time. Location shows where the dependency is used from (System, Custom, Project or Cache). Elapsed time includes checks and unpacking. Python includes startup and any portable download. Elapsed times are for the current run. Earlier runs have logs under Open Cache → jobs. The terminal shows live build output. Click the copy icon beside Build log to copy the displayed text.
 

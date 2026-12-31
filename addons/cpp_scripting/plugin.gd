@@ -42,6 +42,10 @@ var packages: Dictionary
 var cache: String
 var job := ""
 var python := ""
+var python_queue: Array[String] = []
+var probe_marker := ""
+var probe_started := 0
+var api_hash: String
 var pid := -1
 var busy := false
 var was_loaded := false
@@ -70,7 +74,6 @@ var started := 0
 var seen := 0
 var retried_wheel := false
 var stopped_at := 0
-var boot_log := ""
 var python_source := "Installed"
 var dependencies: Tree
 
@@ -285,14 +288,11 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 	elif key == "scons":
 		location = "Cache"
 	elif key == "python":
-		if custom_python.text.strip_edges() != "":
-			location = "Custom"
-		elif OS.get_name() == "Windows" and FileAccess.file_exists(cache.path_join(packages.python.folder).path_join("python.exe")):
+		location = "Custom" if _clean_path(custom_python.text) != "" else "System"
+		if location != "Custom" and folders.get(key, "") == _clean_path(cache.path_join(packages.python.folder)):
 			location = "Cache"
-		else:
-			location = "System"
 	elif key == "compiler":
-		location = "Custom" if custom_bin.text.strip_edges() != "" else "System"
+		location = "Custom" if _clean_path(custom_bin.text) != "" else "System"
 		if detail in ["System", "Cache", "Custom"]:
 			location = detail
 		elif detail == "From cache" or detail.begins_with("Downloaded "):
@@ -305,62 +305,117 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 		dependencies.mouse_default_cursor_shape = Control.CURSOR_ARROW if path.is_empty() else Control.CURSOR_POINTING_HAND
 
 
-func _inventory(reset := false) -> void:
+func _clean_path(value: String) -> String:
+	var path := value.strip_edges()
+	if path.length() >= 2 and path.begins_with('"') and path.ends_with('"'):
+		path = path.substr(1, path.length() - 2)
+	return path.replace("\\", "/") if OS.get_name() == "Windows" else path
+
+
+func _search_paths() -> Array[String]:
 	var win := OS.get_name() == "Windows"
-	var paths := OS.get_environment("PATH").split(";" if win else ":", false)
-	var py := custom_python.text.strip_edges()
-	var bin := custom_bin.text.strip_edges()
-	var has_py := FileAccess.file_exists(py) if py != "" else false
-	var py_folder := py.get_base_dir() if has_py else ""
-	var cc_folder := ""
-	var has_cc := false
-	var cc_location := "System"
-	paths.append(cache.path_join(packages.compiler.folder).path_join("bin"))
-	paths.append(cache.path_join(packages.python.folder))
-	if bin != "":
-		paths.append(bin)
-	for folder in paths:
-		if not folder.is_absolute_path() or folder.to_lower().contains("windowsapps"):
-			continue
-		if py == "" and not has_py and FileAccess.file_exists(folder.path_join("python.exe" if win else "python3")):
-			has_py = true
-			py_folder = folder
-		if bin == "" or folder == bin:
-			var complete := true
-			for exe in ["g++", "gcc", "ar"]:
-				if not FileAccess.file_exists(folder.path_join(exe + (".exe" if win else ""))):
-					complete = false
-			if complete and not has_cc:
-				has_cc = true
-				cc_folder = folder
-				if bin != "":
-					cc_location = "Custom"
-				elif folder == cache.path_join(packages.compiler.folder).path_join("bin"):
-					cc_location = "Cache"
-	var sdk := "res://native_game/godot-cpp/"
-	var sc := cache.path_join(packages.scons.folder)
+	var paths: Array[String] = []
+	var visited := {}
+	for entry in OS.get_environment("PATH").split(";" if win else ":", false):
+		var path := _clean_path(entry).simplify_path()
+		var key := path.to_lower() if win else path
+		if path.is_absolute_path() and not visited.has(key):
+			visited[key] = true
+			paths.append(path)
+	return paths
+
+
+func _complete(folder: String, files: Array) -> bool:
+	for entry in files:
+		var file := FileAccess.open(folder.path_join(entry), FileAccess.READ)
+		if not file or file.get_length() == 0:
+			return false
+	return true
+
+
+func _python_candidates(paths: Array[String]) -> Array[String]:
+	var candidates: Array[String] = []
+	var custom := _clean_path(custom_python.text)
+	if custom != "":
+		if custom.is_absolute_path() and _complete(custom.get_base_dir(), [custom.get_file()]):
+			candidates.append(custom)
+		return candidates
+	var win := OS.get_name() == "Windows"
 	var portable := cache.path_join(packages.python.folder)
-	if win and py == "" and FileAccess.file_exists(portable.path_join("python.exe")):
-		py_folder = portable
-	var detected := {"python": py_folder, "compiler": cc_folder, "sdk": ProjectSettings.globalize_path(sdk), "scons": sc}
-	var found := {"python": has_py, "compiler": has_cc,
-		"sdk": FileAccess.file_exists(sdk + "SConstruct") and FileAccess.file_exists(sdk + "gdextension/extension_api.json") and FileAccess.get_sha256(sdk + "gdextension/extension_api.json") == "23d807e3f914f7a91b152a8a7b03638d4853f8e642b79f10ce85a43b44340bfd",
-		"scons": FileAccess.file_exists(sc.path_join("SCons/__main__.py")) and FileAccess.file_exists(sc.path_join("SCons/Script/__init__.py"))}
-	# An incomplete installation or an unchecked archive is not a confirmed absence.
-	var uncertain := {
-		"sdk": DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(sdk)) or FileAccess.file_exists(cache.path_join(packages.sdk.folder + ".zip")),
-		"scons": DirAccess.dir_exists_absolute(sc) or FileAccess.file_exists(cache.path_join(str(packages.scons.url).get_file())),
-		"python": py != "" or FileAccess.file_exists(cache.path_join(str(packages.python.url).get_file())),
-		"compiler": bin != "" or FileAccess.file_exists(cache.path_join(str(packages.compiler.url).get_file()))
-	}
-	for key in DEPS:
-		if not reset and rows[key].get_text(2) != "—" and rows[key].get_text(1) == "Downloaded" and found[key]:
+	if win and _complete(portable, packages.python.required):
+		candidates.append(portable.path_join("python.exe"))
+	for folder in paths:
+		if win and (folder.to_lower().ends_with("/windowsapps") or folder == portable):
 			continue
-		folders[key] = detected[key]
-		if found[key]:
-			_state(key, "Verified", cc_location if key == "compiler" else "Installed")
+		for exe in (["python.exe", "python3.exe"] if win else ["python3", "python"]):
+			var path := folder.path_join(exe)
+			if not candidates.has(path) and FileAccess.file_exists(path) and _complete(folder, [exe]):
+				candidates.append(path)
+	return candidates
+
+
+func _inventory(reset := false, only := "") -> void:
+	# Editing a path must not rehash the SDK or reset unrelated timings.
+	var paths := _search_paths()
+	var win := OS.get_name() == "Windows"
+	for key in DEPS:
+		if only != "" and only != key:
+			continue
+		var previous: String = folders.get(key, "") if not reset else ""
+		var pkg: Dictionary = packages[key]
+		var cached := cache.path_join(pkg.folder)
+		var archive: String = pkg.folder + ".zip" if key == "sdk" else str(pkg.url).get_file()
+		var uncertain := FileAccess.file_exists(cache.path_join(archive))
+		var folder := ""
+		var origin := "Installed"
+		match key:
+			"python":
+				var candidates := _python_candidates(paths)
+				if not candidates.is_empty():
+					folder = candidates[0].get_base_dir()
+					for candidate in candidates:
+						if candidate.get_base_dir() == previous:
+							folder = previous
+							break
+				uncertain = uncertain or _clean_path(custom_python.text) != "" or (win and DirAccess.dir_exists_absolute(cached))
+			"compiler":
+				var custom := _clean_path(custom_bin.text)
+				var bins := paths.duplicate()
+				if win:
+					bins.append(cached.path_join("bin"))
+				if custom != "":
+					bins.clear()
+					bins.append(custom)
+				uncertain = uncertain or custom != "" or (win and DirAccess.dir_exists_absolute(cached))
+				if previous in bins:
+					bins.erase(previous)
+					bins.push_front(previous)
+				for candidate in bins:
+					if not candidate.is_absolute_path():
+						continue
+					if not FileAccess.file_exists(candidate.path_join("g++.exe" if win else "g++")):
+						continue
+					uncertain = true
+					if _complete(candidate, ["gcc.exe", "ar.exe", "g++.exe"] if win else ["gcc", "ar", "g++"]):
+						folder = candidate
+						origin = "Custom" if custom != "" else ("Cache" if folder == cached.path_join("bin") else "System")
+						break
+			"sdk", "scons":
+				var base := ProjectSettings.globalize_path("res://native_game/godot-cpp") if key == "sdk" else cached
+				uncertain = uncertain or DirAccess.dir_exists_absolute(base)
+				if _complete(base, pkg.required) and (key != "sdk" or FileAccess.get_sha256(base.path_join("gdextension/extension_api.json")) == api_hash):
+					folder = base
+		var row: TreeItem = rows[key]
+		if not reset and row.get_text(2) != "—" and row.get_text(1) == "Unverified" and previous == folder and folder != "":
+			# A failed runtime check outweighs the same files still being present.
+			continue
+		if not reset and row.get_text(2) != "—" and row.get_text(1) == "Downloaded" and folder != "" and previous == folder:
+			continue
+		folders[key] = folder
+		if folder != "":
+			_state(key, "Verified", origin)
 		else:
-			_state(key, "Unverified", "Needs verification" if uncertain[key] else "Missing")
+			_state(key, "Unverified", "Needs verification" if uncertain else "Missing")
 
 
 func _steps() -> void:
@@ -378,7 +433,7 @@ func _steps() -> void:
 			continue
 		var key: String = item[0]
 		if item.size() == 5 and item[1] == "Verified" and item[4] is String:
-			folders[key] = item[4]
+			folders[key] = _clean_path(item[4])
 		var seconds: float = item[2]
 		if key == "python":
 			seconds = (Time.get_ticks_msec() - started) / 1000.0
@@ -394,6 +449,7 @@ func _steps() -> void:
 
 func _enter_tree() -> void:
 	packages = JSON.parse_string(FileAccess.get_file_as_string(BASE + "packages.json"))
+	api_hash = JSON.parse_string(FileAccess.get_file_as_string(BASE + "templates/native_game/dependencies.json")).godot_cpp.api_sha256
 	cache = OS.get_cache_dir().path_join("godot-cpp-setup/0.1")
 	request = HTTPRequest.new()
 	request.use_threads = true
@@ -668,7 +724,7 @@ func _apply_spacing(layout: VBoxContainer, toolbar: HBoxContainer) -> void:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup  ·  0.1.6.7"
+	window.title = "C++ Setup  ·  0.1.7.0"
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().tooltip_text = "Close this window without stopping the build."
 	window.exclusive = false
@@ -732,8 +788,8 @@ func _create_window() -> void:
 	toggle.toggled.connect(advanced.set_visible)
 	custom_bin = _path_field(advanced, "Compiler bin folder · Auto-detect", "bin")
 	custom_python = _path_field(advanced, "Python executable · Auto-detect", "python")
-	custom_bin.text_changed.connect(func(_value): _inventory(true))
-	custom_python.text_changed.connect(func(_value): _inventory(true))
+	custom_bin.text_changed.connect(func(_value): _inventory(true, "compiler"))
+	custom_python.text_changed.connect(func(_value): _inventory(true, "python"))
 	separator = HSeparator.new()
 	layout.add_child(separator)
 	var log_header := HBoxContainer.new()
@@ -805,8 +861,7 @@ func _open() -> void:
 	subtitle.visible = not compact
 	separator.visible = not compact
 	advanced.vertical = not compact
-	var padding := 1 if compact else 5
-	var spacing := roundi((padding + 3) * EditorInterface.get_editor_scale())
+	var spacing := roundi((4 if compact else 8) * EditorInterface.get_editor_scale())
 	# Tree adds v_separation below its last item. Keep spacing inside each row.
 	dependencies.add_theme_constant_override("v_separation", 0)
 	dependencies.add_theme_constant_override("inner_item_margin_top", spacing)
@@ -857,8 +912,8 @@ func _begin() -> void:
 			status.text = "A project script already uses the name CppHello."
 			return
 	var settings := EditorInterface.get_editor_settings()
-	settings.set_project_metadata(CACHE_KEY, "bin", custom_bin.text.strip_edges())
-	settings.set_project_metadata(CACHE_KEY, "python", custom_python.text.strip_edges())
+	settings.set_project_metadata(CACHE_KEY, "bin", _clean_path(custom_bin.text))
+	settings.set_project_metadata(CACHE_KEY, "python", _clean_path(custom_python.text))
 	settings.set_project_metadata(CACHE_KEY, "offline", offline.button_pressed)
 	job = cache.path_join("jobs/%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	if DirAccess.make_dir_recursive_absolute(job) != OK:
@@ -877,41 +932,60 @@ func _begin() -> void:
 	active = "python"
 	started = Time.get_ticks_msec()
 	python_source = "Installed"
-	boot_log = "Checking Python…\n"
-	output.text = boot_log
+	output.text = "Checking Python…\n"
 	_state("python", "Checking", "", 0.0)
-	python = custom_python.text.strip_edges()
-	if not python.is_empty():
-		if not python.is_absolute_path() or not FileAccess.file_exists(python):
-			_finish("Choose the full path to a Python 3.9+ executable.")
+	python_queue = _python_candidates(_search_paths())
+	_try_python()
+
+
+func _try_python() -> void:
+	# Run only after Build is requested. Never run a worker under an untested
+	# interpreter or block the editor on a slow/broken PATH entry.
+	const CHECK := "import sys,ssl,hashlib,zipfile,urllib.request,platform,subprocess,faulthandler; sys.exit(1) if sys.version_info < (3,9) or sys.maxsize <= 2**32 or platform.machine().lower() not in ('amd64','x86_64') else open(sys.argv[1],'w').write('ok')"
+	while not python_queue.is_empty():
+		python = python_queue.pop_front()
+		probe_marker = job.path_join("python-%d.ok" % python_queue.size())
+		pid = OS.create_process(python, ["-I", "-c", CHECK, probe_marker])
+		if pid > 0:
+			probe_started = Time.get_ticks_msec()
 			return
-	elif OS.get_name() == "Windows":
-		python = cache.path_join(packages.python.folder).path_join("python.exe")
-		if not FileAccess.file_exists(python):
-			for folder in OS.get_environment("PATH").split(";", false):
-				if folder.is_absolute_path() and not folder.to_lower().contains("windowsapps") and FileAccess.file_exists(folder.path_join("python.exe")):
-					python = folder.path_join("python.exe")
-					break
-			if not FileAccess.file_exists(python):
-				_bootstrap()
-				return
+		_append_terminal("Could not launch " + python + "\n")
+	probe_marker = ""
+	if _clean_path(custom_python.text) != "" or OS.get_name() != "Windows":
+		_finish("Choose a working 64-bit Python 3.9+ executable in Custom Paths.")
+		return
+	python = cache.path_join(packages.python.folder).path_join("python.exe")
+	_bootstrap()
+
+
+func _poll_python() -> void:
+	if OS.is_process_running(pid):
+		if not stopping and Time.get_ticks_msec() - probe_started < 10000:
+			return
+		OS.kill(pid)
+	pid = -1
+	var marker := probe_marker
+	probe_marker = ""
+	if stopping:
+		_finish("Cancelled.")
+	elif FileAccess.file_exists(marker) and FileAccess.get_file_as_string(marker) == "ok":
+		_launch()
 	else:
-		python = "python3"
-	_launch()
+		_append_terminal("Skipped incompatible or incomplete Python: " + python + "\n")
+		_try_python()
 
 
 func _bootstrap() -> void:
 	var archive := cache.path_join(str(packages.python.url).get_file())
-	if FileAccess.file_exists(archive):
+	if FileAccess.file_exists(archive) and FileAccess.get_sha256(archive) == packages.python.sha256:
 		python_source = "From cache"
-		_unpack_python(archive)
+		_unpack_python(archive, true)
 	elif offline.button_pressed:
-		_finish("Offline mode requires " + archive)
+		_finish("Offline mode requires a valid Python archive at " + archive)
 	else:
 		status.text = "Downloading portable Python 3.12.10…"
 		_state("python", "Downloading", "", 0.0)
-		boot_log += status.text + "\n"
-		output.text = boot_log
+		_append_terminal(status.text + "\n")
 		request.download_file = job.path_join("python.part")
 		downloading = true
 		if request.request(packages.python.url) != OK:
@@ -927,13 +1001,12 @@ func _download_done(result: int, code: int, _headers: PackedStringArray, _body: 
 		_finish("Python download failed (HTTP %d, result %d). Retry or select a local Python." % [code, result])
 		return
 	python_source = "Downloaded " + Time.get_time_string_from_system()
-	boot_log += "Python downloaded.\n"
-	output.text = boot_log
+	_append_terminal("Python downloaded.\n")
 	_unpack_python(request.download_file)
 
 
-func _unpack_python(archive: String) -> void:
-	if FileAccess.get_sha256(archive) != packages.python.sha256:
+func _unpack_python(archive: String, verified := false) -> void:
+	if not verified and FileAccess.get_sha256(archive) != packages.python.sha256:
 		_finish("Python checksum mismatch. Remove the suspect archive and retry. " + archive)
 		return
 	var zip := ZIPReader.new()
@@ -955,8 +1028,21 @@ func _unpack_python(archive: String) -> void:
 			return
 		file.close()
 	zip.close()
-	if not FileAccess.file_exists(folder.path_join("python.exe")) or DirAccess.rename_absolute(folder, python.get_base_dir()) != OK:
-		_finish("Cannot install Python. Check the cache for an incomplete installation.")
+	if not _complete(folder, packages.python.required):
+		_finish("The portable Python package is incomplete.")
+		return
+	var dest := python.get_base_dir()
+	var backup := job.path_join("previous-python")
+	if DirAccess.dir_exists_absolute(dest):
+		var cache_dir := DirAccess.open(cache)
+		if not cache_dir or cache_dir.is_link(dest.get_file()) or DirAccess.rename_absolute(dest, backup) != OK:
+			_finish("Cannot move the incomplete Python folder. Close other builds and retry.")
+			return
+		_append_terminal("Previous Python cache saved at " + backup + "\n")
+	if DirAccess.rename_absolute(folder, dest) != OK:
+		if DirAccess.dir_exists_absolute(backup):
+			DirAccess.rename_absolute(backup, dest)
+		_finish("Cannot install Python. Check the cache permissions.")
 		return
 	if archive.begins_with(job):
 		downloaded_this_run = true
@@ -965,13 +1051,18 @@ func _unpack_python(archive: String) -> void:
 
 
 func _launch() -> void:
+	if _clean_path(custom_bin.text) != "" and not _clean_path(custom_bin.text).is_absolute_path():
+		active = "compiler"
+		_state("python", "Verified", python_source, (Time.get_ticks_msec() - started) / 1000.0)
+		_finish("Choose the full path to the compiler bin folder.")
+		return
 	var args := PackedStringArray(["-I", ProjectSettings.globalize_path(BASE + "setup.py"),
 		"--project", ProjectSettings.globalize_path("res://").trim_suffix("/"),
 		"--cache", cache, "--job", job, "--godot", OS.get_executable_path()])
 	if offline.button_pressed:
 		args.append("--offline")
-	if not custom_bin.text.strip_edges().is_empty():
-		args.append_array(["--compiler", custom_bin.text.strip_edges()])
+	if not _clean_path(custom_bin.text).is_empty():
+		args.append_array(["--compiler", _clean_path(custom_bin.text)])
 	pid = OS.create_process(python, args)
 	if pid <= 0:
 		_finish("Cannot start Python. Choose its executable under Custom Paths.")
@@ -1009,6 +1100,9 @@ func _process(delta: float) -> void:
 	if timer < 0.075:
 		return
 	timer = 0.0
+	if probe_marker != "":
+		_poll_python()
+		return
 	_steps()
 	if downloading:
 		status.text = "Downloading Python  •  %.1f MiB" % (request.get_downloaded_bytes() / 1048576.0)
@@ -1117,7 +1211,9 @@ func _poll_registration() -> void:
 func _cancel() -> void:
 	stopping = true
 	cancel.disabled = true
-	if downloading:
+	if probe_marker != "":
+		_poll_python()
+	elif downloading:
 		request.cancel_request()
 		DirAccess.remove_absolute(request.download_file)
 		_finish("Download cancelled.")
@@ -1135,7 +1231,9 @@ func _finish(message: String) -> void:
 		_state(active, "Unverified", "Cancelled" if stopping else "Failed", (Time.get_ticks_msec() - started) / 1000.0)
 		active = ""
 	_read_terminal()
-
+	# A failed first build discards its staging tree, including the temporary SDK.
+	if rows.sdk.get_text(1) == "Downloaded" and not DirAccess.dir_exists_absolute(folders.get("sdk", "")):
+		_inventory(true, "sdk")
 	pid = -1
 	scanning = false
 	downloading = false
