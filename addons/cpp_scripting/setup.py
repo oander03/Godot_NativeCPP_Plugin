@@ -224,7 +224,7 @@ class Job:
         self.event("Downloaded", self.origin)
         return path
 
-    def install(self, name, dest, required, validate=None):
+    def install(self, name, dest, required, validate=None, managed=True):
         if dest.is_symlink():
             raise ValueError(f"Refusing linked installation: {dest}")
         def verify(base):
@@ -242,7 +242,7 @@ class Job:
                 verify(dest)
                 return dest
             except ValueError as error:
-                if name not in ("scons", "compiler"):
+                if not managed or name not in ("scons", "compiler"):
                     raise ValueError(f"{error}. Move {dest} aside and retry.") from error
                 self.say(f"{error}. Restoring {name} from the pinned package.")
         archive = self.archive(name)
@@ -251,12 +251,14 @@ class Job:
         with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
             base = Path(temp) / "unpack"
             base.mkdir()
+            if not managed:
+                (Path(temp) / ".gdignore").touch()
             extract(archive, base, self.check,
                     sdk_root=PACKAGES["sdk"]["folder"] if name == "sdk" else None)
             if name == "compiler":
                 base /= PACKAGES[name]["folder"]
             verify(base)
-            if name == "sdk":
+            if name == "sdk" or not managed:
                 (base / ".gdignore").touch()
             self.check()
             # Preserve a damaged installation until its replacement has passed validation.
@@ -303,6 +305,49 @@ class Job:
                 raise RuntimeError(f"{Path(args[0]).name} exited with code {proc.returncode}. See output above.")
         self.check()
 
+    def chosen_install(self, name, dest, required, validate=None):
+        # Only explicit, confirmed download destinations may create a new tree.
+        # Never repair, move or merge an existing user-selected directory.
+        self.check()
+        requested = name in getattr(self.opt, "install", ())
+        if dest.is_symlink() or (hasattr(dest, "is_junction") and dest.is_junction()):
+            raise ValueError(f"Refusing linked destination: {dest}")
+        if not dest.is_dir():
+            if not requested or not dest.parent.is_dir():
+                raise FileNotFoundError(f"Selected {name} folder unavailable: {dest}. Choose the folder again.")
+            self.say(f"Installing {name} into {dest}")
+            self.install(name, dest, required, validate, managed=False)
+        else:
+            for item in required:
+                file = dest / item
+                if not file.is_file() or not file.stat().st_size:
+                    raise ValueError(f"Missing {file}. No files changed. Choose a different folder.")
+            if validate:
+                validate(dest)
+            self.origin = "Custom"
+        self.say(f"Using {name} from {dest}")
+
+    @contextlib.contextmanager
+    def build_script(self, root, sdk):
+        if sdk == root / "godot-cpp":
+            yield []
+            return
+        # Existing starters hard-code a relative SConscript. Adapt only this
+        # invocation, leaving the user's SConstruct and local SDK untouched.
+        source = (root / "SConstruct").read_text(encoding="utf-8")
+        original = 'SConscript("godot-cpp/SConstruct")'
+        if source.count(original) != 1:
+            raise ValueError("Custom SConstruct detected. Use the project SDK or a manual build.")
+        replacement = 'SConscript(' + ascii((sdk / "SConstruct").as_posix()) + ')'
+        with tempfile.NamedTemporaryFile(dir=root, prefix=".cpp-build-", suffix=".tmp",
+                                         delete=False, mode="w", encoding="utf-8") as stream:
+            script = Path(stream.name)
+            stream.write(source.replace(original, replacement))
+        try:
+            yield ["-f", script.name]
+        finally:
+            script.unlink(missing_ok=True)
+
     def compiler(self):
         # A matching target alone does not prove the linker or C++ headers work.
         seen = set()
@@ -347,6 +392,15 @@ class Job:
             self.origin = origin
             return folder
 
+        if getattr(self.opt, "compiler_root", None):
+            if not WIN:
+                raise ValueError("Select an installed Linux compiler bin directory.")
+            root = self.opt.compiler_root
+            self.chosen_install("compiler", root, ["bin/g++.exe", "bin/gcc.exe", "bin/ar.exe"])
+            selected = probe(root / "bin", self.origin)
+            if not selected:
+                raise ValueError(f"Cannot run the compiler in {root}.")
+            return selected
         if self.opt.compiler:
             selected = probe(self.opt.compiler.resolve(), "Custom")
             if not selected:
@@ -382,17 +436,24 @@ class Job:
 
     def build(self, root):
         self.check()
-        sdk = root / "godot-cpp"
+        sdk = getattr(self.opt, "sdk", None) or root / "godot-cpp"
         self.begin("sdk")
         def validate_sdk(folder):
             if digest(folder / "gdextension/extension_api.json") != LOCK["godot_cpp"]["api_sha256"]:
                 raise ValueError("API mismatch. Use the godot-cpp commit in dependencies.json.")
-        self.install("sdk", sdk, PACKAGES["sdk"]["required"], validate_sdk)
+        if getattr(self.opt, "sdk", None):
+            self.chosen_install("sdk", sdk, PACKAGES["sdk"]["required"], validate_sdk)
+        else:
+            self.install("sdk", sdk, PACKAGES["sdk"]["required"], validate_sdk)
         self.verified(sdk)
         self.say("Bindings   godot-cpp 4.5 stable  •  x86_64  •  single precision")
         scons = self.opt.cache / PACKAGES["scons"]["folder"]
         self.begin("scons")
-        self.install("scons", scons, PACKAGES["scons"]["required"], self.check_scons)
+        if getattr(self.opt, "scons", None):
+            scons = self.opt.scons
+            self.chosen_install("scons", scons, PACKAGES["scons"]["required"], self.check_scons)
+        else:
+            self.install("scons", scons, PACKAGES["scons"]["required"], self.check_scons)
         self.verified(scons)
         (self.opt.job / "building").touch()
         self.say("Building template_debug with SCons 4.9.1. First builds take longer.")
@@ -402,7 +463,8 @@ class Job:
         # Embedded Python ignores PYTHONPATH. Pass the unmodified wheel directory as data.
         script = ("import runpy,sys;sys.path.insert(0,sys.argv.pop(1));"
                   "runpy.run_module('SCons',run_name='__main__',alter_sys=True)")
-        self.run([sys.executable, "-I", "-X", "utf8", "-u", "-c", script, str(scons),
+        with self.build_script(root, sdk) as extra:
+            self.run([sys.executable, "-I", "-X", "utf8", "-u", "-c", script, str(scons), *extra,
                   "-j" + str(min(6, max(1, (os.cpu_count() or 2) - 1))),
                   f"platform={HOST}", "target=template_debug"], root)
         binary = root / ".staging" / LIB
@@ -482,6 +544,9 @@ def main():
     parser = argparse.ArgumentParser()
     for flag in ("project", "job", "cache", "godot", "compiler"):
         parser.add_argument("--" + flag, type=lambda s: Path(s).absolute(), required=flag != "compiler")
+    for name in ("sdk", "scons", "compiler-root"):
+        parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--install", action="append", default=[], choices=("compiler", "sdk", "scons"))
     parser.add_argument("--offline", action="store_true")
     opt = parser.parse_args()
     safe_dir(opt.job)

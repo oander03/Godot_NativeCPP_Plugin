@@ -283,6 +283,44 @@ print('finished', flush=True)
                 self.job.install("scons", dest, ["entry"])
         self.assertEqual((dest / "original").read_text(), "keep")
 
+    def test_selected_folder_never_replaced(self):
+        dest = self.root / "Shared tools"
+        dest.mkdir()
+        (dest / "keep").write_bytes(b"personal file")
+        self.opt.install = ["scons"]
+        with self.assertRaisesRegex(ValueError, "No files changed"):
+            self.job.chosen_install("scons", dest, ["SCons/__main__.py"])
+        self.assertEqual((dest / "keep").read_bytes(), b"personal file")
+
+    def test_missing_choice_requires_new_consent(self):
+        with patch.object(self.job, "archive") as fetch:
+            with self.assertRaises(FileNotFoundError):
+                self.job.chosen_install("sdk", self.root / "deleted", ["SConstruct"])
+            fetch.assert_not_called()
+
+    def test_external_sdk_preserves_build_script(self):
+        file = self.stage / "SConstruct"
+        original = (installer.TEMPLATE / "SConstruct").read_bytes()
+        file.write_bytes(original)
+        folder = self.root / "SDK with spaces"
+        with self.job.build_script(self.stage, folder) as flags:
+            script = self.stage / flags[1]
+            self.assertIn((folder / "SConstruct").as_posix(), script.read_text())
+        self.assertFalse(script.exists())
+        self.assertEqual(file.read_bytes(), original)
+
+    def test_selected_compiler_install(self):
+        dest = self.root / "custom tools"
+        self.opt.install = ["compiler"]
+        self.job.begin("compiler")
+        folder = installer.PACKAGES["compiler"]["folder"]
+        with zipfile.ZipFile(self.zip, "w") as archive:
+            archive.writestr(folder + "/bin/g++.exe", b"fixture")
+        with patch.object(self.job, "archive", return_value=self.zip):
+            self.job.chosen_install("compiler", dest, ["bin/g++.exe"])
+        self.assertTrue((dest / "bin/g++.exe").is_file())
+        self.assertTrue((dest / ".gdignore").is_file())
+
     def test_api_mismatch(self):
         sdk = self.stage / "godot-cpp"
         for item in installer.PACKAGES["sdk"]["required"]:

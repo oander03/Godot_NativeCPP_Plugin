@@ -22,6 +22,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--godot", required=True, help="Path to the Godot editor executable")
     parser.add_argument("--cache", type=Path, help="Existing tool cache for offline tests")
+    parser.add_argument("--custom-folders", action="store_true")
     opt = parser.parse_args()
     engine = Path(opt.godot).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="Cpp smoke ") as temp:
@@ -39,6 +40,10 @@ def main():
         env = os.environ.copy()
         env["CPP_TEST_CACHE"] = str(opt.cache.resolve() if opt.cache else Path(temp) / "cache")
         env["CPP_TEST_OFFLINE"] = "1" if opt.cache else "0"
+        if opt.custom_folders:
+            base = Path(temp) / "Custom Tools"
+            base.mkdir()
+            env["CPP_TEST_TOOLS"] = str(base)
         run(engine, project, ["--editor"], "EDITOR_TEST_OK", env)
         shutil.rmtree(project / "addons")
         settings.write_text("config_version=5\n")

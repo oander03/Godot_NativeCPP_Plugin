@@ -24,6 +24,14 @@ var offline: Button
 var toggle: Button
 var downloaded_this_run := false
 var folders := {}
+var folder_buttons := {}
+var choices := {}
+var pending := {}
+var picking := ""
+var proposed := ""
+var picker: FileDialog
+var install_prompt: ConfirmationDialog
+var over_path := false
 var reveal_folder := OS.shell_show_in_file_manager
 var table_header: TreeItem
 var header_box := StyleBoxFlat.new()
@@ -104,19 +112,211 @@ func _dependencies(layout: VBoxContainer) -> void:
 	var root := dependencies.create_item()
 	for col in range(4):
 		dependencies.set_column_clip_content(col, true)
-		dependencies.set_column_expand_ratio(col, [29, 33, 19, 19][col])
+		dependencies.set_column_expand_ratio(col, [21, 23, 13, 43][col])
 	# A regular row keeps the header aligned with the same cell padding and font.
 	table_header = _table_row(root)
 	dependencies.draw.connect(_draw_table)
 	for col in range(4):
-		table_header.set_text(col, ["Dependency", "Status", "Elapsed", "Location"][col])
+		table_header.set_text(col, ["Dependency", "Status", "Elapsed", "Installation Path"][col])
 	for key in DEPS:
 		var item := _table_row(root)
 		rows[key] = item
 		item.set_metadata(0, key)
 		item.set_text(0, DEPS[key])
 		item.set_text(2, "—")
-		item.set_text(3, "—")
+		item.set_text(3, "Automatic")
+		item.set_text_overrun_behavior(3, TextServer.OVERRUN_TRIM_ELLIPSIS)
+		var select := Button.new()
+		select.flat = true
+		# Use compact button styles so the hit area stays inside the icon cell.
+		for state in ["normal", "hover", "pressed", "disabled", "hover_pressed"]:
+			select.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		select.add_theme_color_override("icon_hover_color", EditorInterface.get_editor_theme().get_color("accent_color", "Editor"))
+		select.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		select.mouse_filter = Control.MOUSE_FILTER_STOP
+		select.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		select.tooltip_text = "Choose a folder for " + DEPS[key]
+		select.pressed.connect(_pick_folder.bind(key))
+		select.mouse_entered.connect(_hide_row_tip)
+		folder_buttons[key] = select
+		dependencies.add_child(select)
+		_connect_tip(select)
+
+
+func _make_picker() -> void:
+	picker = FileDialog.new()
+	picker.access = FileDialog.ACCESS_FILESYSTEM
+	picker.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+	picker.use_native_dialog = false
+	picker.add_button("Use Automatic", true, "auto")
+	picker.custom_action.connect(func(action):
+		if action == "auto":
+			picker.hide()
+			_set_choice(picking, "", false)
+	)
+	picker.dir_selected.connect(_choose_directory)
+	window.add_child(picker)
+	install_prompt = ConfirmationDialog.new()
+	install_prompt.title = "Choose installation folder"
+	install_prompt.ok_button_text = "Use This Folder"
+	install_prompt.dialog_autowrap = true
+	install_prompt.confirmed.connect(func(): _set_choice(picking, proposed, true))
+	window.add_child(install_prompt)
+	choices = EditorInterface.get_editor_settings().get_project_metadata(CACHE_KEY, "selected_folders", {}).duplicate()
+	for key in choices.keys():
+		if key not in DEPS or not choices[key] is String or not choices[key].is_absolute_path():
+			choices.erase(key)
+		else:
+			_sync_fields(key)
+
+
+func _pick_folder(key: String) -> void:
+	if busy:
+		return
+	_hide_row_tip()
+	picking = key
+	picker.title = "Choose a folder for " + DEPS[key]
+	var path: String = choices.get(key, folders.get(key, ""))
+	if not path.is_empty() and not DirAccess.dir_exists_absolute(path):
+		path = path.get_base_dir()
+	if path.is_empty() or not DirAccess.dir_exists_absolute(path):
+		path = ProjectSettings.globalize_path("res://")
+	picker.current_dir = path
+	picker.popup_centered_clamped(Vector2i(700, 480) * EditorInterface.get_editor_scale(), 0.85)
+
+
+func _python_file(path: String) -> String:
+	for exe in (["python.exe", "python3.exe"] if OS.get_name() == "Windows" else ["python3", "python"]):
+		if _complete(path, [exe]):
+			return path.path_join(exe)
+	return ""
+
+
+func _matches(key: String, path: String) -> bool:
+	if path.is_empty():
+		return false
+	match key:
+		"python":
+			return not _python_file(path).is_empty()
+		"compiler":
+			return _complete(path, ["g++.exe","gcc.exe","ar.exe"] if OS.get_name() == "Windows" else ["g++","gcc","ar"])
+		"sdk":
+			return _complete(path, packages.sdk.required) and FileAccess.get_sha256(path.path_join("gdextension/extension_api.json")) == api_hash
+		"scons":
+			if not _complete(path, packages.scons.required):
+				return false
+			var info := FileAccess.get_file_as_string(path.path_join("SCons/__init__.py"))
+			return info.replace(" ", "").replace("'", '"').contains('__version__="4.9.1"')
+	return false
+
+
+func _resolve_choice(key: String, path: String) -> String:
+	# Prefer the exact selection, then its immediate children, then its parent.
+	if _matches(key, path):
+		return path
+	var dir := DirAccess.open(path)
+	if not dir:
+		return ""
+	var names := dir.get_directories()
+	names.sort()
+	for name in names:
+		if dir.is_link(name):
+			continue
+		var child := path.path_join(name)
+		if _matches(key, child):
+			return child
+	var parent := path.get_base_dir()
+	return parent if parent != path and _matches(key, parent) else ""
+
+
+func _choose_directory(raw_path: String) -> void:
+	if busy or not DEPS.has(picking):
+		return
+	picker.hide()
+	var path := _clean_path(raw_path).simplify_path()
+	if not path.is_absolute_path() or not DirAccess.dir_exists_absolute(path):
+		status.text = "Choose an existing folder."
+		return
+	var found := _resolve_choice(picking, path)
+	if found != "":
+		_set_choice(picking, found, false)
+		if found != path:
+			status.text = "Found %s nearby. Path updated." % DEPS[picking]
+			_append_terminal("Found %s in %s\n" % [DEPS[picking], found])
+		return
+	if OS.get_name() != "Windows" and picking in ["python", "compiler"]:
+		status.text = "Choose an installed %s folder on Linux." % DEPS[picking]
+		return
+	var name: String = "godot-cpp" if picking == "sdk" else packages[picking].folder
+	proposed = path.path_join(name)
+	var suffix := 2
+	while DirAccess.dir_exists_absolute(proposed) or FileAccess.file_exists(proposed):
+		proposed = path.path_join("%s-%d" % [name, suffix])
+		suffix += 1
+	var action := "Setup will download and install it in this folder, using a cached copy if available."
+	if offline.button_pressed:
+		action = "Offline mode will only install a cached copy in this folder."
+	install_prompt.dialog_text = "%s was not found nearby.\n\n%s\n%s\n\nInstallation starts when you run the build." % [DEPS[picking], action, proposed]
+	install_prompt.popup_centered_clamped(Vector2i(560, 240) * EditorInterface.get_editor_scale(), 0.85)
+
+
+func _sync_fields(key: String) -> void:
+	var path: String = choices.get(key, "")
+	if key == "python":
+		custom_python.text = "" if path.is_empty() else _python_file(path)
+	elif key == "compiler":
+		custom_bin.text = path
+
+
+func _set_choice(key: String, path: String, install: bool) -> void:
+	if busy:
+		return
+	pending.erase(key)
+	if path.is_empty():
+		choices.erase(key)
+	else:
+		choices[key] = path
+		if install:
+			pending[key] = true
+	_sync_fields(key)
+	_inventory(true, key)
+	status.text = "Using automatic detection." if path.is_empty() else "Selected %s." % DEPS[key]
+	if install:
+		status.text = "%s will be installed on build. See the path below." % DEPS[key]
+		_append_terminal("\nInstall %s into %s\n" % [DEPS[key], path])
+	_save_choices()
+
+
+func _save_choices() -> void:
+	# A pending destination is a one-time instruction. Persist only existing tools.
+	var saved := choices.duplicate()
+	for key in pending:
+		saved.erase(key)
+	var settings := EditorInterface.get_editor_settings()
+	settings.set_project_metadata(CACHE_KEY, "selected_folders", saved)
+	settings.set_project_metadata(CACHE_KEY, "bin", "" if choices.has("compiler") else _clean_path(custom_bin.text))
+	settings.set_project_metadata(CACHE_KEY, "python", "" if choices.has("python") else _clean_path(custom_python.text))
+
+
+func _manual_edit(key: String) -> void:
+	choices.erase(key)
+	pending.erase(key)
+	_inventory(true, key)
+
+
+func _visible_path(key: String) -> String:
+	if choices.has(key):
+		return choices[key]
+	return folders.get(key, "")
+
+
+func _place_folder_buttons() -> void:
+	for key in rows:
+		var cell := dependencies.get_item_area_rect(rows[key], 3)
+		var button: Button = folder_buttons[key]
+		var side := minf(cell.size.y, roundf(22 * EditorInterface.get_editor_scale()))
+		button.size = Vector2.ONE * side
+		button.position = (cell.position + Vector2(dependencies.get_theme_constant("inner_item_margin_left") + (button.icon.get_width() - side) / 2, (cell.size.y - side) / 2)).round()
 
 
 func _table_row(root: TreeItem) -> TreeItem:
@@ -132,7 +332,7 @@ func _folder(item: TreeItem) -> String:
 		return ""
 	var key: String = item.get_metadata(0)
 	var path: String = folders.get(key, "")
-	if key == "sdk":
+	if key == "sdk" and not choices.has(key):
 		# Fresh installs move out of a staging directory after the build.
 		var installed := ProjectSettings.globalize_path("res://native_game/godot-cpp")
 		if DirAccess.dir_exists_absolute(installed):
@@ -157,7 +357,7 @@ func _create_row_tip() -> void:
 	tip_label.theme_type_variation = "TooltipLabel"
 	tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tip_label.max_lines_visible = 6
+	tip_label.max_lines_visible = -1
 	tip_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	row_tip.add_child(tip_label)
 	tip_delay = Timer.new()
@@ -208,6 +408,11 @@ func _show_row_tip() -> void:
 		return
 	if not hovered or not window.visible:
 		return
+	if over_path:
+		var path := _visible_path(hovered.get_metadata(0))
+		if path != "":
+			_display_tip(path, EditorInterface.get_editor_theme().get_icon("Folder", "EditorIcons"))
+			return
 	if _folder(hovered).is_empty():
 		_hide_row_tip()
 		return
@@ -226,7 +431,7 @@ func _display_tip(text: String, icon: Texture2D) -> void:
 	var padding := tip_label.get_theme_stylebox("normal").get_minimum_size()
 	tip_label.text = text
 	tip_label.size.x = minf(ceilf(natural) + padding.x + 2, width)
-	var lines := mini(tip_label.get_line_count(), tip_label.max_lines_visible)
+	var lines := tip_label.get_line_count()
 	var spacing := tip_label.get_theme_constant("line_spacing")
 	tip_label.size.y = padding.y + lines * tip_label.get_line_height() + (lines - 1) * spacing
 	var panel := row_tip.get_theme_stylebox("panel")
@@ -274,7 +479,11 @@ func _hover(item: TreeItem) -> void:
 func _table_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		tip_pointer = dependencies.get_global_transform_with_canvas() * event.position
+		var previous := over_path
+		over_path = dependencies.get_column_at_position(event.position) == 3
 		_hover(dependencies.get_item_at_position(event.position))
+		if hovered and (previous != over_path or (over_path and not row_tip.visible)):
+			_show_row_tip()
 		if hovered:
 			if row_tip.visible:
 				_position_row_tip()
@@ -328,22 +537,14 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 	item.set_text(1, display)
 	_style_status(item)
 	item.set_text(2, "—" if seconds < 0 else ("<0.01 s" if seconds < 0.005 else "%.2f s" % seconds))
-	var location := "—"
-	if key == "sdk":
-		location = "Project"
-	elif key == "scons":
-		location = "Cache"
-	elif key == "python":
-		location = "Custom" if _clean_path(custom_python.text) != "" else "System"
-		if location != "Custom" and folders.get(key, "") == _clean_path(cache.path_join(packages.python.folder)):
-			location = "Cache"
-	elif key == "compiler":
-		location = "Custom" if _clean_path(custom_bin.text) != "" else "System"
-		if detail in ["System", "Cache", "Custom"]:
-			location = detail
-		elif detail == "From cache" or detail.begins_with("Downloaded "):
-			location = "Cache"
-	item.set_text(3, location if value == "Verified" else "—")
+	var path_text := _visible_path(key)
+	if pending.has(key):
+		path_text = "Install → " + path_text
+	item.set_text(3, path_text if path_text != "" else "Automatic")
+	if pending.has(key):
+		item.set_custom_color(3, dependencies.get_theme_color("warning_color", "Editor"))
+	else:
+		item.clear_custom_color(3)
 	if hovered == item:
 		var path := _folder(item)
 		if row_tip.visible:
@@ -407,6 +608,18 @@ func _inventory(reset := false, only := "") -> void:
 	for key in DEPS:
 		if only != "" and only != key:
 			continue
+		if choices.has(key):
+			var selected: String = choices[key]
+			var valid := _matches(key, selected)
+			if not reset and valid and folders.get(key, "") == selected and rows[key].get_text(2) != "—":
+				continue
+			folders[key] = selected if valid else ""
+			if valid:
+				pending.erase(key)
+				_state(key, "Verified", "Custom")
+			else:
+				_state(key, "Unverified", "Missing" if pending.has(key) else "Needs verification")
+			continue
 		var previous: String = folders.get(key, "") if not reset else ""
 		var pkg: Dictionary = packages[key]
 		var cached := cache.path_join(pkg.folder)
@@ -449,7 +662,7 @@ func _inventory(reset := false, only := "") -> void:
 			"sdk", "scons":
 				var base := ProjectSettings.globalize_path("res://native_game/godot-cpp") if key == "sdk" else cached
 				uncertain = uncertain or DirAccess.dir_exists_absolute(base)
-				if _complete(base, pkg.required) and (key != "sdk" or FileAccess.get_sha256(base.path_join("gdextension/extension_api.json")) == api_hash):
+				if _matches(key, base):
 					folder = base
 		var row: TreeItem = rows[key]
 		if not reset and row.get_text(2) != "—" and row.get_text(1) == "Unverified" and previous == folder and folder != "":
@@ -480,6 +693,11 @@ func _steps() -> void:
 		var key: String = item[0]
 		if item.size() == 5 and item[1] == "Verified" and item[4] is String:
 			folders[key] = _clean_path(item[4])
+			if choices.has(key):
+				pending.erase(key)
+				choices[key] = folders[key]
+				_sync_fields(key)
+				_save_choices()
 		var seconds: float = item[2]
 		if key == "python":
 			seconds = (Time.get_ticks_msec() - started) / 1000.0
@@ -588,6 +806,7 @@ func _draw_table() -> void:
 	# Keep native column geometry, but leave a transparent gap above the rows.
 	var top := dependencies.get_item_area_rect(rows.python, 0).position.y
 	table_body.offset_top = top
+	_place_folder_buttons()
 	for item in rows.values():
 		if item.get_next() != null:
 			dependencies.draw_rect(_row_divider(item), guide)
@@ -781,6 +1000,10 @@ func _refresh_theme() -> void:
 	for key in rows:
 		var item: TreeItem = rows[key]
 		item.set_icon(0, _tool_icon(key, colors[key], size))
+		var folder_icon := theme.get_icon("Folder", "EditorIcons")
+		folder_buttons[key].icon = folder_icon
+		item.set_icon(3, folder_icon)
+		item.set_icon_modulate(3, Color.TRANSPARENT)
 		if item.get_text(1) != "":
 			_style_status(item)
 	var face := "output_source" if theme.has_font("output_source", "EditorFonts") else "source"
@@ -812,7 +1035,7 @@ func _apply_spacing(layout: VBoxContainer, toolbar: HBoxContainer) -> void:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup  ·  0.1.7.3"
+	window.title = "C++ Setup  ·  0.1.8.0"
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().accessibility_description = "Close this window without stopping the build."
 	window.exclusive = false
@@ -876,8 +1099,9 @@ func _create_window() -> void:
 	toggle.toggled.connect(advanced.set_visible)
 	custom_bin = _path_field(advanced, "Compiler bin folder · Auto-detect", "bin")
 	custom_python = _path_field(advanced, "Python executable · Auto-detect", "python")
-	custom_bin.text_changed.connect(func(_value): _inventory(true, "compiler"))
-	custom_python.text_changed.connect(func(_value): _inventory(true, "python"))
+	_make_picker()
+	custom_bin.text_changed.connect(func(_value): _manual_edit("compiler"))
+	custom_python.text_changed.connect(func(_value): _manual_edit("python"))
 	separator = HSeparator.new()
 	layout.add_child(separator)
 	var log_header := HBoxContainer.new()
@@ -954,10 +1178,13 @@ func _open() -> void:
 				status.text = "CppHello is ready."
 			output.text = "Project    %s\nCache     %s" % [ProjectSettings.globalize_path("res://native_game"), cache]
 	var available := EditorInterface.get_base_control().get_viewport_rect().size
-	var preferred := Vector2(660, 560) * EditorInterface.get_editor_scale()
+	var preferred := Vector2(920, 560) * EditorInterface.get_editor_scale()
 	var target := Vector2i(preferred.min(available * 0.88))
 	# Leave space for the live log even with both tool paths open.
 	var compact := target.y < 505 * EditorInterface.get_editor_scale()
+	var weights := [25, 29, 16, 30] if target.x < 720 * EditorInterface.get_editor_scale() else [21, 23, 13, 43]
+	for col in range(4):
+		dependencies.set_column_expand_ratio(col, weights[col])
 	subtitle.visible = not compact
 	separator.visible = not compact
 	advanced.vertical = not compact
@@ -985,6 +1212,8 @@ func _set_busy(value: bool) -> void:
 	cancel.disabled = false
 	progress.visible = value
 	progress.indeterminate = value
+	for button in folder_buttons.values():
+		button.disabled = value
 	offline.disabled = value
 	custom_bin.editable = not value
 	custom_python.editable = not value
@@ -1013,8 +1242,12 @@ func _begin() -> void:
 			status.text = "A project script already uses the name CppHello."
 			return
 	var settings := EditorInterface.get_editor_settings()
-	settings.set_project_metadata(CACHE_KEY, "bin", _clean_path(custom_bin.text))
-	settings.set_project_metadata(CACHE_KEY, "python", _clean_path(custom_python.text))
+	_inventory(true)
+	for key in choices:
+		if not pending.has(key) and folders.get(key, "") == "":
+			status.text = "Choose a valid %s folder or restore automatic detection." % DEPS[key]
+			return
+	_save_choices()
 	settings.set_project_metadata(CACHE_KEY, "offline", offline.button_pressed)
 	job = cache.path_join("jobs/%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	if DirAccess.make_dir_recursive_absolute(job) != OK:
@@ -1025,7 +1258,6 @@ func _begin() -> void:
 	next_batch = 0
 	_set_busy(true)
 	status.text = "Checking the toolchain…"
-	_inventory(true)
 	seen = 0
 	retried_wheel = false
 	downloaded_this_run = false
@@ -1034,7 +1266,13 @@ func _begin() -> void:
 	started = Time.get_ticks_msec()
 	python_source = "Installed"
 	output.text = "Checking Python…\n"
+	for key in pending:
+		_append_terminal("Install destination for %s  •  %s\n" % [DEPS[key], choices[key]])
 	_state("python", "Checking", "", 0.0)
+	if pending.has("python"):
+		python = str(choices.python).path_join("python.exe")
+		_bootstrap()
+		return
 	python_queue = _python_candidates(_search_paths())
 	_try_python()
 
@@ -1112,6 +1350,12 @@ func _unpack_python(archive: String, verified := false) -> void:
 		return
 	var zip := ZIPReader.new()
 	var folder := job.path_join("python")
+	if pending.has("python"):
+		var target := python.get_base_dir()
+		if DirAccess.dir_exists_absolute(target) or not DirAccess.dir_exists_absolute(target.get_base_dir()):
+			_finish("Python destination changed. Choose the folder again.")
+			return
+		folder = target.get_base_dir().path_join(".cpp-python-" + job.get_file())
 	if zip.open(archive) != OK or DirAccess.make_dir_absolute(folder) != OK:
 		_finish("Cannot open or unpack Python in " + job)
 		return
@@ -1129,12 +1373,19 @@ func _unpack_python(archive: String, verified := false) -> void:
 			return
 		file.close()
 	zip.close()
+	if pending.has("python"):
+		var ignore := FileAccess.open(folder.path_join(".gdignore"), FileAccess.WRITE)
+		if ignore:
+			ignore.close()
 	if not _complete(folder, packages.python.required):
 		_finish("The portable Python package is incomplete.")
 		return
 	var dest := python.get_base_dir()
 	var backup := job.path_join("previous-python")
 	if DirAccess.dir_exists_absolute(dest):
+		if pending.has("python"):
+			_finish("The Python destination already exists. No files replaced.")
+			return
 		var cache_dir := DirAccess.open(cache)
 		if not cache_dir or cache_dir.is_link(dest.get_file()) or DirAccess.rename_absolute(dest, backup) != OK:
 			_finish("Cannot move the incomplete Python folder. Close other builds and retry.")
@@ -1162,7 +1413,14 @@ func _launch() -> void:
 		"--cache", cache, "--job", job, "--godot", OS.get_executable_path()])
 	if offline.button_pressed:
 		args.append("--offline")
-	if not _clean_path(custom_bin.text).is_empty():
+	for key in ["sdk", "scons"]:
+		if choices.has(key):
+			args.append_array(["--" + key, choices[key]])
+			if pending.has(key):
+				args.append_array(["--install", key])
+	if pending.has("compiler"):
+		args.append_array(["--compiler-root", choices.compiler, "--install", "compiler"])
+	elif not _clean_path(custom_bin.text).is_empty():
 		args.append_array(["--compiler", _clean_path(custom_bin.text)])
 	pid = OS.create_process(python, args)
 	if pid <= 0:
@@ -1270,7 +1528,9 @@ func _worker_exit() -> void:
 
 
 func _register() -> void:
-	folders.sdk = ProjectSettings.globalize_path("res://native_game/godot-cpp")
+	if not choices.has("sdk"):
+		folders.sdk = ProjectSettings.globalize_path("res://native_game/godot-cpp")
+		rows.sdk.set_text(3, folders.sdk)
 	if hovered == rows.sdk and row_tip.visible:
 		_show_row_tip()
 	# Let the editor discover the descriptor. An explicit load here would race

@@ -1,10 +1,17 @@
-# v0.1.7.3 implementation notes
+# v0.1.8.0 implementation notes
+
+## 0.1.8.0 folder selection
+
+- All 30 Python tests passed, including custom destination safeguards, missing saved folders, external SConstruct handling and a simulated compiler installation.
+- Godot 4.8 headless on Linux passed desktop and compact layout checks, including path tooltips. The custom-folder test uses a disposable project and separate SDK and SCons folders. It checks the exact location, direct children and parent, then verifies a game launch without the plugin.
+- Run `python3 -B tests/smoke.py --godot /path/to/godot --custom-folders` to repeat the custom build. Append `--cache /path/to/cache` for offline testing.
+- The pinned Windows Python and LLVM-MinGW packages were downloaded, verified and extracted to custom paths with spaces on Linux. Native Windows execution remains untested.
 
 ## Scope and decisions
 
 - The addon installs from a ZIP. It exposes one setup dialog in Project → Tools. It needs no compiler to display the setup screen.
 - The binding API is pinned to godot-4.5-stable. This keeps an older API target for newer Godot 4.x editors. The template uses the upstream SConstruct and a small class profile for the starter node.
-- The optional worker installs prerequisites and checks the result. It is absent from the native project's build chain. SDK sources live under native_game/godot-cpp with a .gdignore file. The shared cache stores verified downloads and tools. Each project builds its own objects.
+- The optional worker installs prerequisites and checks the result. It is absent from the native project's build chain. The default SDK lives under native_game/godot-cpp with a .gdignore file. The shared cache stores verified downloads and tools. Each project builds its own objects.
 - The staged check runs with the current Godot executable in a temporary project. The main editor uses its filesystem scan to persist library discovery for subsequent game processes. Direct manual loading in the editor raced the scan during development and was removed.
 - A rebuild preserves source edits and replaces the debug binary only after the staged check. Restart after rebuilding. No promise of hot reload or runtime state migration. Code generation for other classes, scene conversion, custom editing and export automation are future work.
 

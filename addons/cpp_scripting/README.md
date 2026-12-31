@@ -1,4 +1,4 @@
-# C++ Scripting v0.1.7.3
+# C++ Scripting v0.1.8.0
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
@@ -20,6 +20,17 @@ The first build compiles the bindings. Later builds reuse object files. The tool
 - **Custom Paths** accepts a full path to Python and a compiler bin folder. Pasted paths may include surrounding double quotes. These choices are local to this project. An invalid override stops setup. Clear the field to restore automatic detection. Only use trusted executables, build files, dependency directories and caches.
 - **Offline** uses the existing tool cache. Click **Open Cache** for the location. To provision a fresh machine, copy the archives from a successful setup into the same cache location. Keep the original filenames for Python, LLVM-MinGW and SCons. Name the godot-cpp archive godot-cpp-e83fd0904c13356ed1d4c3d09f8bb9132bdc6b77.zip. The URLs and hashes are in packages.json. Linux needs only the bindings archive and SCons wheel.
 - Setup can restore incomplete cached tools from a verified package. When replacing an incomplete installation, it keeps the old folder as a backup and logs its location. In online mode a damaged archive is replaced only after the new download passes its checksum. If a tool still fails, close Godot, move the affected cache folder aside and retry. To recover a damaged SDK, move native_game/godot-cpp aside first. Setup never resets your existing project sources. If a pinned checksum changes, inspect the upstream package before changing any pin.
+
+## Choosing installation folders
+
+The installer opens at 920 × 560 at normal editor scale and shrinks for smaller screens. Each row shows the detected folder, or Automatic while a location is unknown. Hover over a path for its full text. Double-click the row outside the picker button to reveal the installed folder.
+
+1. Click the folder icon beside the dependency you want to change. Canceling leaves the previous location in place.
+2. Choose a trusted folder. Setup checks that folder first, then its direct children in alphabetical order, then its parent. It uses the first match. Choose the exact installation to resolve multiple matches. Python and compiler rows show the directory containing the executable. For SCons, select the directory containing the SCons package. For godot-cpp, select the checkout root.
+3. If nothing matches, the installer shows the destination for a new package subfolder. Choose **Use This Folder** to mark it for installation. The yellow Install arrow and build log show the destination. No download begins until you run the build. Offline mode requires a cached archive. Archives remain in the shared cache. Windows supports all four installers. Linux requires an installed Python and GCC.
+4. Use **Use Automatic** in the picker to clear one override. The previous Custom Paths fields remain available for exact Python and compiler paths. Existing folder selections are saved per project. Pending destinations are saved only once setup verifies them. A missing saved location requires a new selection.
+
+External godot-cpp builds write generated bindings and object files into the selected checkout. Choose a writable checkout and avoid simultaneous builds sharing it. The installer uses a temporary build script for the standard starter, leaving your SConstruct intact. Manual builds outside the plugin still expect native_game/godot-cpp unless you point your own build script to the external checkout.
 
 ## Build ownership and recovery
 
@@ -44,7 +55,7 @@ The second command runs a real build in a temporary project. It downloads prereq
 
 The installer follows your Godot editor theme, including fonts, colors, spacing and icons. On short screens, the two Custom Paths fields sit side by side and the description is hidden to leave room for the build log.
 
-Hover over a dependency to highlight it. Double-click anywhere on a Downloaded row to open the folder containing the tool or bindings. The tooltip follows the pointer and says “Double-click to open folder location”. Missing and unverified rows have no folder action.
+Hover over a dependency to highlight it. Double-click anywhere on a Downloaded row to open the folder containing the tool or bindings. The path tooltip shows the full folder. The other columns show the double-click hint. Missing and unverified rows have no folder action.
 
 Offline and Custom Paths stay highlighted while active. Open Cache and Project Files highlight only while pressed. Hover over a toolbar button for a short description.
 
@@ -52,7 +63,7 @@ The restart reminder only appears when a run downloads a new package and Godot n
 
 The four rows show Python, the C++ compiler, godot-cpp and SCons. Opening the dialog checks local files and the SDK API hash without executing installed tools. Downloaded means the required files were found, including tools already installed on your system. The build action probes 64-bit Python, checks the compiler targets and archiver, compiles and links a C++17 program, verifies the SDK files and checks the SCons import and version. It tries later PATH entries if an automatically detected tool fails. Not Downloaded means no installation was found. Unverified means the check was inconclusive, an installation is incomplete or a cached archive still needs verification.
 
-During setup the active row shows progress and elapsed time. Location shows where the dependency is used from (System, Custom, Project or Cache). Elapsed time includes checks and unpacking. Python includes startup and any portable download. Elapsed times are for the current run. Earlier runs have logs under Open Cache → jobs. The terminal shows live build output. Click the copy icon beside Build log to copy the displayed text.
+During setup the active row shows progress and elapsed time. Installation Path shows the detected location or the chosen destination. Elapsed time includes checks and unpacking. Python includes startup and any portable download. Elapsed times are for the current run. Earlier runs have logs under Open Cache → jobs. The terminal shows live build output. Click the copy icon beside Build log to copy the displayed text.
 
 ## Recovering from an interrupted SCons download
 

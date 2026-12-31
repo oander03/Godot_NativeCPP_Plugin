@@ -37,6 +37,23 @@ func _process(delta: float) -> void:
 			if plugin.rows["sdk"].get_text(1) not in ["Unverified", "Not Downloaded"]:
 				get_tree().quit(5)
 				return
+			var base := OS.get_environment("CPP_TEST_TOOLS")
+			if not base.is_empty():
+				for key in ["sdk", "scons"]:
+					plugin.folder_buttons[key].pressed.emit()
+					if not plugin.picker.visible:
+						get_tree().quit(12)
+						return
+					plugin.picker.hide()
+					plugin.picker.dir_selected.emit(base)
+					if not plugin.install_prompt.visible or plugin.choices.has(key) or not plugin.install_prompt.dialog_text.contains(base):
+						get_tree().quit(13)
+						return
+					plugin.install_prompt.hide()
+					plugin.install_prompt.confirmed.emit()
+					if not plugin.pending.has(key) or not plugin.rows[key].get_text(3).contains(base):
+						get_tree().quit(14)
+						return
 			plugin.start.pressed.emit()
 			phase = 1
 		1:
@@ -53,6 +70,18 @@ func _process(delta: float) -> void:
 				push_error("Reopening changed a verified dependency folder")
 				get_tree().quit(11)
 				return
+			if not OS.get_environment("CPP_TEST_TOOLS").is_empty():
+				for key in ["sdk", "scons"]:
+					var path: String = plugin.folders[key]
+					if path.get_base_dir() != OS.get_environment("CPP_TEST_TOOLS") or plugin.pending.has(key) or plugin.rows[key].get_text(3) != path:
+						get_tree().quit(15)
+						return
+					var sub := "gdextension" if key == "sdk" else "SCons"
+					for location in [path, path.get_base_dir(), path.path_join(sub)]:
+						if plugin._resolve_choice(key, location) != path:
+							get_tree().quit(16)
+							return
+				print("CUSTOM_FOLDERS_OK")
 			print("LIVE_UPDATES ", live_updates)
 			var log_text := FileAccess.get_file_as_string(plugin.job.path_join("output.log"))
 			if live_updates < 2 or not plugin.output.text.contains(log_text):

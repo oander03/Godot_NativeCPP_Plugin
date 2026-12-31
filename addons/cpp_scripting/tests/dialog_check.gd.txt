@@ -267,7 +267,7 @@ func _test_feedback() -> bool:
 	dependencies.gui_input.emit(motion)
 	for frame in range(3):
 		await get_tree().process_frame
-	var fits := row_tip.visible and tip_label.text == "Double-click to open folder location" and Rect2(Vector2.ZERO, Vector2(window.size)).encloses(row_tip.get_global_rect())
+	var fits := row_tip.visible and tip_label.text == long_path and Rect2(Vector2.ZERO, Vector2(window.size)).encloses(row_tip.get_global_rect())
 	DirAccess.remove_absolute(long_path)
 	if not fits:
 		return false
