@@ -28,6 +28,10 @@ var reveal_folder := OS.shell_show_in_file_manager
 var table_header: TreeItem
 var header_box := StyleBoxFlat.new()
 var hovered: TreeItem
+var row_tip: Panel
+var tip_label: Label
+var tip_delay: Timer
+var tip_pointer := Vector2.ZERO
 var status_icons := {}
 var custom_bin: LineEdit
 var custom_python: LineEdit
@@ -78,9 +82,13 @@ func _dependencies(layout: VBoxContainer) -> void:
 	dependencies.scroll_horizontal_enabled = false
 	dependencies.scroll_vertical_enabled = false
 	dependencies.focus_mode = Control.FOCUS_NONE
+	_create_row_tip()
+	dependencies.auto_tooltip = false
 	dependencies.gui_input.connect(_table_input)
 	dependencies.mouse_exited.connect(_hover.bind(null))
 	window.visibility_changed.connect(_hover.bind(null))
+	window.focus_exited.connect(_hover.bind(null))
+	window.mouse_exited.connect(_hover.bind(null))
 	var root := dependencies.create_item()
 	for col in range(4):
 		dependencies.set_column_clip_content(col, true)
@@ -123,6 +131,79 @@ func _folder(item: TreeItem) -> String:
 	return ""
 
 
+func _create_row_tip() -> void:
+	# Keep the tip outside the dialog layout and let clicks pass through it.
+	var overlay := CanvasLayer.new()
+	window.add_child(overlay)
+	row_tip = Panel.new()
+	row_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row_tip.hide()
+	overlay.add_child(row_tip)
+	tip_label = Label.new()
+	tip_label.theme_type_variation = "TooltipLabel"
+	tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tip_label.max_lines_visible = 6
+	tip_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row_tip.add_child(tip_label)
+	tip_delay = Timer.new()
+	tip_delay.one_shot = true
+	tip_delay.wait_time = 0.4
+	tip_delay.timeout.connect(_show_row_tip)
+	overlay.add_child(tip_delay)
+	row_tip.resized.connect(_position_row_tip)
+
+
+func _hide_row_tip() -> void:
+	tip_delay.stop()
+	row_tip.hide()
+
+
+func _show_row_tip() -> void:
+	if not hovered or not window.visible:
+		return
+	var name_text := hovered.get_text(0)
+	var path := _folder(hovered)
+	var text := name_text + " · " + hovered.get_text(1)
+	if not path.is_empty():
+		text = "Click to open the %s folder.\n%s" % [name_text, path]
+	elif hovered.get_text(1) == "Downloaded":
+		text = "The %s folder is unavailable." % name_text
+	elif hovered.get_text(1) == "Unverified":
+		text += " · " + str(hovered.get_metadata(1))
+	var font := tip_label.get_theme_font("font")
+	var size := tip_label.get_theme_font_size("font_size")
+	var natural := font.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var width := minf(window.size.x * 0.8, 420 * EditorInterface.get_editor_scale())
+	# Set the wrap width first. Godot 4.5 and 4.8 calculate different minimum
+	# heights for a wrapped label before its first container layout.
+	var padding := tip_label.get_theme_stylebox("normal").get_minimum_size()
+	tip_label.text = text
+	tip_label.size.x = minf(ceilf(natural) + padding.x + 2, width)
+	var lines := mini(tip_label.get_line_count(), tip_label.max_lines_visible)
+	var spacing := tip_label.get_theme_constant("line_spacing")
+	tip_label.size.y = padding.y + lines * tip_label.get_line_height() + (lines - 1) * spacing
+	var panel := row_tip.get_theme_stylebox("panel")
+	tip_label.position = panel.get_offset()
+	row_tip.size = tip_label.size + panel.get_minimum_size()
+	row_tip.show()
+	_position_row_tip()
+
+
+func _position_row_tip() -> void:
+	if not row_tip.visible:
+		return
+	var scale := EditorInterface.get_editor_scale()
+	var margin := Vector2.ONE * roundf(6 * scale)
+	var limit := Vector2(window.size) - row_tip.size - margin
+	var pos := tip_pointer + Vector2(14, 20) * scale
+	if pos.x > limit.x and tip_pointer.x > row_tip.size.x + 20 * scale:
+		pos.x = tip_pointer.x - row_tip.size.x - 14 * scale
+	if pos.y > limit.y:
+		pos.y = tip_pointer.y - row_tip.size.y - 10 * scale
+	row_tip.position = pos.min(limit).max(margin).round()
+
+
 func _hover(item: TreeItem) -> void:
 	if item == table_header:
 		item = null
@@ -132,6 +213,10 @@ func _hover(item: TreeItem) -> void:
 		for col in range(4):
 			hovered.set_custom_bg_color(col, Color.TRANSPARENT)
 	hovered = item
+	if not item:
+		_hide_row_tip()
+	elif row_tip.visible:
+		_show_row_tip()
 	dependencies.mouse_default_cursor_shape = Control.CURSOR_ARROW
 	if item:
 		var tint := Color(dependencies.get_theme_color("accent_color", "Editor"), 0.18)
@@ -143,8 +228,15 @@ func _hover(item: TreeItem) -> void:
 
 func _table_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
+		tip_pointer = dependencies.get_global_transform_with_canvas() * event.position
 		_hover(dependencies.get_item_at_position(event.position))
+		if hovered:
+			if row_tip.visible:
+				_position_row_tip()
+			elif tip_delay.is_stopped():
+				tip_delay.start()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		_hide_row_tip()
 		var item := dependencies.get_item_at_position(event.position)
 		var path := _folder(item)
 		if not path.is_empty():
@@ -189,7 +281,7 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 		downloaded_this_run = true
 		display = "Unpacking"
 	item.set_text(1, display)
-	item.set_tooltip_text(1, detail if value == "Unverified" else display)
+	item.set_metadata(1, detail)
 	_style_status(item)
 	item.set_text(2, "—" if seconds < 0 else ("<0.01 s" if seconds < 0.005 else "%.2f s" % seconds))
 	var location := "—"
@@ -211,10 +303,10 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 		elif detail == "From cache" or detail.begins_with("Downloaded "):
 			location = "Cache"
 	item.set_text(3, location if value == "Verified" else "—")
-	var path := _folder(item)
-	item.set_tooltip_text(0, path)
-	item.set_tooltip_text(3, path)
 	if hovered == item:
+		var path := _folder(item)
+		if row_tip.visible:
+			_show_row_tip()
 		dependencies.mouse_default_cursor_shape = Control.CURSOR_ARROW if path.is_empty() else Control.CURSOR_POINTING_HAND
 
 
@@ -410,6 +502,31 @@ func _style_table(theme: Theme) -> void:
 	dependencies.add_theme_color_override("guide_color", Color(ink, 0.09))
 
 
+func _style_toolbar(theme: Theme, accent: Color, dark: bool) -> void:
+	var base := theme.get_color("base_color", "Editor")
+	var active := base.darkened(0.30) if dark else Color.WHITE.lerp(accent, 0.13)
+	var normal := theme.get_stylebox("normal", "Button")
+	for state in ["pressed", "hover_pressed"]:
+		# Copy the native geometry so pressing a button never moves its label.
+		var box := normal.duplicate() as StyleBoxFlat
+		if not box:
+			box = StyleBoxFlat.new()
+			box.set_corner_radius_all(roundi(4 * EditorInterface.get_editor_scale()))
+			for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+				box.set_content_margin(side, normal.get_margin(side))
+		box.bg_color = active if state == "pressed" else active.lerp(accent, 0.09)
+		box.draw_center = true
+		box.border_color = box.bg_color
+		for button in offline.get_parent().get_children():
+			button.add_theme_stylebox_override(state, box)
+			button.add_theme_color_override("font_" + state + "_color", accent)
+			button.add_theme_color_override("icon_" + state + "_color", accent)
+	var line := StyleBoxLine.new()
+	line.color = Color(theme.get_color("font_color", "Editor"), 0.16)
+	line.thickness = 1
+	separator.add_theme_stylebox_override("separator", line)
+
+
 func _refresh_theme() -> void:
 	var theme := EditorInterface.get_editor_theme()
 	var size := theme.get_icon("Tools", "EditorIcons").get_width()
@@ -423,10 +540,9 @@ func _refresh_theme() -> void:
 	log_icon.texture = _tool_icon("log", accent, size)
 	_style_table(theme)
 	_status_icons(theme, size)
-	for button in [offline, toggle]:
-		for state in ["pressed", "hover_pressed"]:
-			button.add_theme_color_override("font_" + state + "_color", accent)
-			button.add_theme_color_override("icon_" + state + "_color", accent)
+	_style_toolbar(theme, accent, dark)
+	row_tip.theme = theme
+	row_tip.add_theme_stylebox_override("panel", theme.get_stylebox("panel", "TooltipPanel"))
 	var colors := {
 		"python": Color("ffcd69") if dark else Color("996300"),
 		"compiler": theme.get_color("accent_color", "Editor"),
@@ -471,8 +587,9 @@ func _apply_spacing(layout: VBoxContainer, toolbar: HFlowContainer, footer: HBox
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup  ·  0.1.6.4"
+	window.title = "C++ Setup  ·  0.1.6.5"
 	window.get_ok_button().text = "Close"
+	window.get_ok_button().tooltip_text = "Close this window. An active build will keep running."
 	window.exclusive = false
 	EditorInterface.get_base_control().add_child(window)
 	# Wrapped labels initially have zero available width. Keep their transient
@@ -501,23 +618,25 @@ func _create_window() -> void:
 	layout.add_child(row)
 	offline = Button.new()
 	offline.toggle_mode = true
-	offline.tooltip_text = "Use installed tools and cached downloads only."
+	offline.tooltip_text = "Use installed tools and cached files only."
 	offline.text = "Offline"
 	offline.button_pressed = EditorInterface.get_editor_settings().get_project_metadata(CACHE_KEY, "offline", false)
 	row.add_child(offline)
 	toggle = Button.new()
 	toggle.toggle_mode = true
 	toggle.text = "Tool paths"
+	toggle.tooltip_text = "Show or hide the compiler and Python paths."
 	button_icons[toggle] = "Tools"
 	row.add_child(toggle)
 	var open_cache := Button.new()
 	open_cache.text = "Open cache"
 	button_icons[open_cache] = "Folder"
-	open_cache.tooltip_text = cache
+	open_cache.tooltip_text = "Open the folder with downloaded tools and build logs."
 	open_cache.pressed.connect(_open_cache)
 	row.add_child(open_cache)
 	var open_project := Button.new()
 	open_project.text = "Source files"
+	open_project.tooltip_text = "Open the C++ folder or, before setup, the project folder."
 	button_icons[open_project] = "Script"
 	open_project.pressed.connect(func():
 		var path := ProjectSettings.globalize_path("res://native_game")
@@ -547,7 +666,7 @@ func _create_window() -> void:
 	var copy := Button.new()
 	copy.flat = true
 	button_icons[copy] = "ActionCopy"
-	copy.tooltip_text = "Copy build log"
+	copy.tooltip_text = "Copy the build log to the clipboard."
 	copy.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	copy.pressed.connect(func(): DisplayServer.clipboard_set(output.text))
 	log_header.add_child(copy)
@@ -571,12 +690,13 @@ func _create_window() -> void:
 	footer.add_child(actions)
 	start = Button.new()
 	start.text = "Set Up & Build"
-	start.tooltip_text = "This runs native code. Only build projects you trust."
+	start.tooltip_text = "Install missing tools and test the C++ build. Only build projects you trust."
 	button_icons[start] = "Play"
 	actions.add_child(start)
 	start.pressed.connect(_begin)
 	cancel = Button.new()
 	cancel.text = "Cancel build"
+	cancel.tooltip_text = "Stop the current download or build."
 	button_icons[cancel] = "Stop"
 	actions.add_child(cancel)
 	cancel.pressed.connect(_cancel)
@@ -607,10 +727,8 @@ func _open() -> void:
 	subtitle.visible = not compact
 	separator.visible = not compact
 	advanced.vertical = not compact
-	if compact:
-		dependencies.remove_theme_constant_override("v_separation")
-	else:
-		dependencies.add_theme_constant_override("v_separation", roundi(5 * EditorInterface.get_editor_scale()))
+	var padding := 1 if compact else 5
+	dependencies.add_theme_constant_override("v_separation", roundi(padding * EditorInterface.get_editor_scale()))
 	window.min_size = target
 	window.popup_centered(target)
 
@@ -876,8 +994,8 @@ func _worker_exit() -> void:
 
 func _register() -> void:
 	folders.sdk = ProjectSettings.globalize_path("res://native_game/godot-cpp")
-	rows.sdk.set_tooltip_text(0, folders.sdk)
-	rows.sdk.set_tooltip_text(3, folders.sdk)
+	if hovered == rows.sdk and row_tip.visible:
+		_show_row_tip()
 	# Let the editor discover the descriptor. An explicit load here would race
 	# its scan and could leave fresh game processes without this extension.
 	pid = -1

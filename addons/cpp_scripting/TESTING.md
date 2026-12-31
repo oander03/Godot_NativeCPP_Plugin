@@ -1,4 +1,4 @@
-# v0.1.6.4 implementation notes
+# v0.1.6.5 implementation notes
 
 ## Scope and decisions
 
@@ -75,3 +75,9 @@ The Linux dialog tests in Godot 4.5 and 4.8 checked matching header and data cel
 ## 0.1.6.4 Column headers
 
 Each heading has a rounded background. The dialog test checks the top, outer and inter-column gaps against each other and verifies equal header heights.
+
+## 0.1.6.5 Toolbar feedback and tooltips
+
+Godot 4.8 input tests exercised press and release on all four toolbar buttons with folder launches disconnected. The default dark theme used #424242 at rest, #1d1d1d when selected and #222831 when selected under the pointer. The divider uses a one-pixel theme-colored line.
+
+Headless Linux tests in Godot 4.5 and 4.8 checked tooltip delay, pointer tracking, wrapping, switching rows, dismissal, button descriptions and compact layout. The 4.8 cached build test verified CppHello and ran the scene without the addon. All 15 Python tests passed. Native Windows rendering has not been verified.
