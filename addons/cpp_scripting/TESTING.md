@@ -1,4 +1,4 @@
-# v0.1.2 implementation notes
+# v0.1.3 implementation notes
 
 ## Scope and decisions
 
@@ -35,3 +35,7 @@ The installer strips the pinned godot-cpp archive wrapper before constructing pa
 ## 0.1.2 Setup dialog
 
 The scrollable body isolates text wrapping from window sizing. First and second openings matched over eight frames each in headless Godot 4.8 using simulated 640×480 and 1600×900 viewports.
+
+## 0.1.3 Dependency status
+
+The editor test checks the initial missing SDK state, four final Verified rows with timings, and native verification output in the terminal. The online worker test used a fresh cache for godot-cpp and SCons on Linux. The dialog size test covered first and second openings at 640×480 and 1600×900. The Windows portable Python download branch still needs a Windows test.

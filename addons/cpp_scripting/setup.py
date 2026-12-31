@@ -87,6 +87,7 @@ class Job:
     def __init__(self, options, log):
         self.opt = options
         self.log = log
+        self.active = None
         self.env = os.environ.copy()
         for key in ("PYTHONPATH", "PYTHONHOME", "SCONSFLAGS", "SCONS_LIB_DIR",
                     "SCONS_CACHE", "MINGW_PREFIX", "NATIVE_GAME_OUTPUT"):
@@ -94,6 +95,24 @@ class Job:
 
     def say(self, message):
         print(message, file=self.log, flush=True)
+
+    def event(self, state, detail=""):
+        if not self.active:
+            return
+        seconds = time.monotonic() - self.started
+        with (self.opt.job / "steps.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps([self.active, state, seconds, detail]) + "\n")
+        self.say(f"[{time.strftime('%H:%M:%S')}] {self.active}  {state}  {detail}  ({seconds:.2f} s)")
+
+    def begin(self, name):
+        self.started = time.monotonic()
+        self.active = name
+        self.origin = "Installed"
+        self.event("Checking")
+
+    def verified(self):
+        self.event("Verified", self.origin)
+        self.active = None
 
     def check(self):
         if (self.opt.job / "cancel").exists():
@@ -110,9 +129,11 @@ class Job:
             self.say(f"Verifying {filename}")
             if digest(path) != package["sha256"]:
                 raise ValueError(f"Checksum mismatch. Move {path} out of the cache and retry.")
+            self.origin = "From cache"
             return path
         if self.opt.offline:
             raise FileNotFoundError(f"Offline mode requires {path}")
+        self.event("Downloading")
         self.say(f"Getting {filename} from {url.split('/')[2]}")
         opener = urllib.request.build_opener(SecureRedirect())
         with tempfile.TemporaryDirectory(dir=self.opt.cache) as temp:
@@ -135,6 +156,8 @@ class Job:
             if digest(temp_file) != package["sha256"]:
                 raise ValueError(f"Checksum mismatch for {filename}. Download discarded.")
             temp_file.replace(path)
+            self.origin = "Downloaded " + time.strftime("%H:%M:%S")
+            self.event("Downloaded", self.origin)
         return path
 
     def install(self, name, dest, required):
@@ -146,6 +169,7 @@ class Job:
                 raise ValueError(f"Incomplete {name} in {dest}. Move it aside and retry.")
             return dest
         archive = self.archive(name)
+        self.event("Unpacking", self.origin)
         self.say(f"Unpacking {archive.name}")
         with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
             base = Path(temp) / "unpack"
@@ -233,13 +257,17 @@ class Job:
     def build(self, root):
         self.check()
         sdk = root / "godot-cpp"
+        self.begin("sdk")
         self.install("sdk", sdk, ["SConstruct", "gdextension/extension_api.json"])
         lock = json.loads((TEMPLATE / "dependencies.json").read_text("utf-8"))
         if digest(sdk / "gdextension/extension_api.json") != lock["godot_cpp"]["api_sha256"]:
             raise ValueError("API mismatch. Use the godot-cpp commit in dependencies.json.")
+        self.verified()
         self.say("Bindings   godot-cpp 4.5 stable  •  x86_64  •  single precision")
         scons = self.opt.cache / PACKAGES["scons"]["folder"]
+        self.begin("scons")
         self.install("scons", scons, ["SCons/__main__.py", "SCons/Script/__init__.py"])
+        self.verified()
         self.say("Building template_debug with SCons 4.9.1. First builds take longer.")
         safe_dir(root / ".staging")
         safe_dir(root / "bin")
@@ -300,8 +328,12 @@ class Job:
                     raise ValueError(f"Refusing linked folder: {path}")
             self.say("Existing starter found. Keeping all source files.")
         safe_dir(self.opt.cache)
+        self.event("Verified", "Installed")
+        self.active = None
         self.say(f"Python     {sys.version.split()[0]}  •  {sys.executable}")
+        self.begin("compiler")
         self.compiler()
+        self.verified()
         if root.exists():
             self.build(root)
         else:
@@ -328,9 +360,11 @@ def main():
     with (opt.job / "output.log").open("w", encoding="utf-8", buffering=1) as log:
         job = Job(opt, log)
         try:
+            job.begin("python")
             job.execute()
             status = "ok"
         except Exception as error:
+            job.event("Unverified", "Cancelled" if isinstance(error, InterruptedError) else "Failed")
             job.say(f"{type(error).__name__} • {error}")
             status = "error"
         job.say(f"Elapsed {time.monotonic() - start:.1f} s")

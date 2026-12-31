@@ -32,12 +32,24 @@ func _process(delta: float) -> void:
 			plugin._open()
 			plugin.offline.button_pressed = OS.get_environment("CPP_TEST_OFFLINE") == "1"
 			print("TEST_START ", plugin.summary.text)
+			if plugin.rows["sdk"][1].text != "Unverified":
+				get_tree().quit(5)
+				return
 			plugin.start.pressed.emit()
 			phase = 1
 		1:
 			if plugin.busy:
 				return
 			print("TEST_STATUS ", plugin.status.text, "\n", plugin.output.text.right(1100))
+			for key in plugin.rows:
+				var row: Array = plugin.rows[key]
+				print("DEPENDENCY ", key, " ", row[1].text, " ", row[2].text, " ", row[3].text)
+				if row[1].text != "Verified" or not row[2].text.ends_with(" s"):
+					get_tree().quit(6)
+					return
+			if not plugin.output.text.contains("CPP_SETUP_OK"):
+				get_tree().quit(7)
+				return
 			plugin.window.hide()
 			if not ClassDB.class_exists(&"CppHello") or not plugin.status.text.begins_with("Ready."):
 				get_tree().quit(2)

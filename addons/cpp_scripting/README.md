@@ -1,4 +1,4 @@
-# C++ Scripting v0.1.2
+# C++ Scripting v0.1.3
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
@@ -27,7 +27,7 @@ A fresh setup prepares a temporary project inside the project root. It publishes
 
 **Open source** opens the game folder. Its README explains the standard command-line build and how to extend the trimmed binding profile. Disable the plugin before deleting addons/cpp_scripting. Keep native_game and rebuild if needed. An unrelated native_game folder or modified descriptor is left for a manual build. A changed entry point, removed CppHello or missing greet() also calls for a manual build.
 
-The last part of the compiler output is shown in the dialog. Find the full output.log under the cache's jobs folder. If compilation fails, fix the first compiler error and rerun. On Windows, close other editors and running games if the DLL is locked. First setup needs network access unless the cache has been provisioned. macOS, ARM, double-precision builds, MSVC setup and export automation are outside this version.
+The full compiler output is shown in the dialog. Find the full output.log under the cache's jobs folder. If compilation fails, fix the first compiler error and rerun. On Windows, close other editors and running games if the DLL is locked. First setup needs network access unless the cache has been provisioned. macOS, ARM, double-precision builds, MSVC setup and export automation are outside this version.
 
 ## Developer checks
 
@@ -39,3 +39,9 @@ python tests/smoke.py --godot "/absolute/path/to/Godot"
 ```
 
 The second command runs a real build in a temporary project. It downloads prerequisites unless you append --cache followed by a populated cache directory. It exercises the setup button, disables and reenables the plugin, then deletes the temporary addon and runs a separate game process. See TESTING.md for results and limitations.
+
+## Dependency status
+
+The four rows show Python, the C++ compiler, godot-cpp and SCons. Opening the dialog checks local files and the SDK API hash without executing installed tools. Verified on opening means the expected files were found. The build action checks the selected Python, tests C++17 compilation and linking, checks SDK files and runs the pinned SCons build. Unverified means a dependency is missing or a check failed.
+
+During setup the active row shows progress and elapsed time. The final column distinguishes an installed dependency, a package unpacked from cache and a new download with its local completion time. Elapsed time includes checks and unpacking. Python includes startup and any portable download. Results are for the current run. Earlier runs have logs under Open cache → jobs. The terminal displays the full current build output.

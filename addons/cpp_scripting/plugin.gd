@@ -33,6 +33,112 @@ var downloading := false
 var stopping := false
 
 
+const DEPS := {"python":"Python", "compiler":"C++ compiler", "sdk":"godot-cpp 4.5", "scons":"SCons 4.9.1"}
+var rows := {}
+var active := ""
+var started := 0
+var seen := 0
+var boot_log := ""
+var python_source := "Installed"
+
+
+func _dependencies(layout: VBoxContainer) -> void:
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", roundi(12 * EditorInterface.get_editor_scale()))
+	grid.add_theme_constant_override("v_separation", roundi(6 * EditorInterface.get_editor_scale()))
+	layout.add_child(HSeparator.new())
+	layout.add_child(grid)
+	for key in ["", "python", "compiler", "sdk", "scons"]:
+		var cells := []
+		var titles := ["Dependency", "Status", "Elapsed", "Source / local time"]
+		for col in range(4):
+			var cell := Label.new()
+			grid.add_child(cell)
+			cell.text = titles[col] if key == "" else (DEPS[key] if col == 0 else "—")
+			cell.clip_text = true
+			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cell.size_flags_stretch_ratio = [1.2, 1.1, 0.8, 1.65][col]
+			if key == "":
+				cell.modulate.a = 0.72
+			cells.append(cell)
+		if key != "":
+			rows[key] = cells
+	layout.add_child(HSeparator.new())
+
+
+func _state(key: String, value: String, detail: String, seconds := -1.0) -> void:
+	var cells: Array = rows[key]
+	cells[1].text = value
+	cells[1].tooltip_text = value
+	var dark := summary.get_theme_color("font_color").get_luminance() > 0.45
+	var color := Color("8cc4ff") if dark else Color("175ca1")
+	if value == "Verified":
+		color = Color("78dfa6") if dark else Color("14683b")
+	elif value == "Unverified":
+		color = Color("ffbb80") if dark else Color("964400")
+	cells[1].add_theme_color_override("font_color", color)
+	cells[2].text = "—" if seconds < 0 else "%.2f s" % seconds
+	cells[3].text = detail
+	cells[3].tooltip_text = detail
+
+
+func _inventory(reset := false) -> void:
+	var win := OS.get_name() == "Windows"
+	var paths := OS.get_environment("PATH").split(";" if win else ":", false)
+	var py := custom_python.text.strip_edges()
+	var bin := custom_bin.text.strip_edges()
+	var has_py := FileAccess.file_exists(py) if py != "" else false
+	var has_cc := false
+	paths.append(cache.path_join(packages.compiler.folder).path_join("bin"))
+	paths.append(cache.path_join(packages.python.folder))
+	if bin != "":
+		paths.append(bin)
+	for folder in paths:
+		if not folder.is_absolute_path() or folder.to_lower().contains("windowsapps"):
+			continue
+		if py == "" and FileAccess.file_exists(folder.path_join("python.exe" if win else "python3")):
+			has_py = true
+		if bin == "" or folder == bin:
+			var complete := true
+			for exe in ["g++", "gcc", "ar"]:
+				if not FileAccess.file_exists(folder.path_join(exe + (".exe" if win else ""))):
+					complete = false
+			has_cc = has_cc or complete
+	var sdk := "res://native_game/godot-cpp/"
+	var sc := cache.path_join(packages.scons.folder)
+	var found := {"python": has_py, "compiler": has_cc,
+		"sdk": FileAccess.file_exists(sdk + "SConstruct") and FileAccess.file_exists(sdk + "gdextension/extension_api.json") and FileAccess.get_sha256(sdk + "gdextension/extension_api.json") == "23d807e3f914f7a91b152a8a7b03638d4853f8e642b79f10ce85a43b44340bfd",
+		"scons": FileAccess.file_exists(sc.path_join("SCons/__main__.py")) and FileAccess.file_exists(sc.path_join("SCons/Script/__init__.py"))}
+	for key in DEPS:
+		if not reset and rows[key][2].text != "—" and (rows[key][1].text == "Verified") == found[key]:
+			continue
+		_state(key, "Verified" if found[key] else "Unverified", "Installed" if found[key] else "Missing")
+
+
+func _steps() -> void:
+	var path := job.path_join("steps.jsonl")
+	if FileAccess.file_exists(path):
+		var lines := FileAccess.get_file_as_string(path).split("\n")
+		while seen < lines.size() - 1:
+			var item = JSON.parse_string(lines[seen])
+			seen += 1
+			if not item is Array or item.size() != 4 or not rows.has(item[0]):
+				continue
+			var key: String = item[0]
+			var seconds: float = item[2]
+			if key == "python":
+				seconds = (Time.get_ticks_msec() - started) / 1000.0
+				if item[1] == "Verified":
+					item[3] = python_source
+			else:
+				started = Time.get_ticks_msec() - roundi(seconds * 1000)
+			active = "" if item[1] in ["Verified", "Unverified"] else key
+			_state(key, item[1], item[3], seconds)
+	if active != "":
+		rows[active][2].text = "%.2f s" % ((Time.get_ticks_msec() - started) / 1000.0)
+
+
 func _enter_tree() -> void:
 	packages = JSON.parse_string(FileAccess.get_file_as_string(BASE + "packages.json"))
 	cache = OS.get_cache_dir().path_join("godot-cpp-setup/0.1")
@@ -75,7 +181,7 @@ func _path_field(parent: Control, hint: String, key: String) -> LineEdit:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Scripting  •  Setup 0.1.2"
+	window.title = "C++ Scripting  •  Setup 0.1.3"
 	window.get_ok_button().text = "Close"
 	window.exclusive = false
 	EditorInterface.get_base_control().add_child(window)
@@ -91,11 +197,8 @@ func _create_window() -> void:
 	scroll.add_child(layout)
 	summary = _label(layout, "")
 	summary.add_theme_font_size_override("font_size", roundi(18 * EditorInterface.get_editor_scale()))
-	_label(layout, "Create or rebuild native_game/ with godot-cpp 4.5 and SCons 4.9.1. Setup compiles and loads native code. Only run it in a project you trust.")
-	var notes := "Linux requires Python 3.9+ and GCC with C++17. Missing bindings and SCons download automatically."
-	if OS.get_name() == "Windows":
-		notes = "Setup downloads missing tools into your user cache, including portable Python and LLVM-MinGW if needed. Allow about 1.5 GB of free space."
-	_label(layout, notes)
+	_label(layout, "Setup downloads missing tools and runs native code. Only build projects you trust.")
+	_dependencies(layout)
 	var row := HFlowContainer.new()
 	layout.add_child(row)
 	offline = CheckBox.new()
@@ -124,6 +227,8 @@ func _create_window() -> void:
 	toggle.toggled.connect(advanced.set_visible)
 	custom_bin = _path_field(advanced, "Compiler bin folder (blank for automatic detection)", "bin")
 	custom_python = _path_field(advanced, "Python executable (blank for automatic detection)", "python")
+	custom_bin.text_changed.connect(func(_value): _inventory(true))
+	custom_python.text_changed.connect(func(_value): _inventory(true))
 	status = _label(layout, "")
 	progress = ProgressBar.new()
 	progress.show_percentage = false
@@ -146,6 +251,7 @@ func _open() -> void:
 	var version := Engine.get_version_info()
 	summary.text = "Godot %s   /   %s   /   %s" % [version.string, OS.get_name(), Engine.get_architecture_name()]
 	if not busy:
+		_inventory()
 		start.text = "Build & Verify" if FileAccess.file_exists(EXT) else "Set Up & Build"
 		if output.text.is_empty():
 			status.text = "Ready to set up C++."
@@ -153,7 +259,7 @@ func _open() -> void:
 				status.text = "CppHello is registered in this editor."
 			output.text = "Project    %s\nCache     %s\n\nAfter setup, add CppHello to a scene and run it." % [ProjectSettings.globalize_path("res://native_game"), cache]
 	var available := EditorInterface.get_base_control().get_viewport_rect().size
-	var preferred := Vector2(675, 510) * EditorInterface.get_editor_scale()
+	var preferred := Vector2(720, 615) * EditorInterface.get_editor_scale()
 	var target := Vector2i(preferred.min(available * 0.88))
 	window.min_size = target
 	window.popup_centered(target)
@@ -213,7 +319,14 @@ func _begin() -> void:
 	last_size = -1
 	_set_busy(true)
 	status.text = "Checking the toolchain…"
-	output.text = ""
+	_inventory(true)
+	seen = 0
+	active = "python"
+	started = Time.get_ticks_msec()
+	python_source = "Installed"
+	boot_log = "Checking Python…\n"
+	output.text = boot_log
+	_state("python", "Checking", "", 0.0)
 	python = custom_python.text.strip_edges()
 	if not python.is_empty():
 		if not python.is_absolute_path() or not FileAccess.file_exists(python):
@@ -237,11 +350,15 @@ func _begin() -> void:
 func _bootstrap() -> void:
 	var archive := cache.path_join(str(packages.python.url).get_file())
 	if FileAccess.file_exists(archive):
+		python_source = "From cache"
 		_unpack_python(archive)
 	elif offline.button_pressed:
 		_finish("Offline mode requires " + archive)
 	else:
 		status.text = "Downloading portable Python 3.12.10…"
+		_state("python", "Downloading", "", 0.0)
+		boot_log += status.text + "\n"
+		output.text = boot_log
 		request.download_file = job.path_join("python.part")
 		downloading = true
 		if request.request(packages.python.url) != OK:
@@ -256,6 +373,9 @@ func _download_done(result: int, code: int, _headers: PackedStringArray, _body: 
 		DirAccess.remove_absolute(request.download_file)
 		_finish("Python download failed (HTTP %d, result %d). Retry or select a local Python." % [code, result])
 		return
+	python_source = "Downloaded " + Time.get_time_string_from_system()
+	boot_log += "Python  " + python_source + "\n"
+	output.text = boot_log
 	_unpack_python(request.download_file)
 
 
@@ -309,6 +429,7 @@ func _process(delta: float) -> void:
 	if timer < 0.25:
 		return
 	timer = 0.0
+	_steps()
 	if downloading:
 		status.text = "Downloading Python  •  %.1f MiB" % (request.get_downloaded_bytes() / 1048576.0)
 		return
@@ -322,8 +443,7 @@ func _process(delta: float) -> void:
 		var log_file := FileAccess.open(log_path, FileAccess.READ)
 		if log_file and log_file.get_length() != last_size:
 			last_size = log_file.get_length()
-			log_file.seek(maxi(0, last_size - 24000))
-			output.text = log_file.get_as_text()
+			output.text = boot_log + log_file.get_as_text()
 			output.scroll_vertical = output.get_line_count()
 	status.text = ("Cancelling…" if stopping else "Setting up and testing C++  •  %d s" % int(elapsed))
 	var result_path := job.path_join("result")
@@ -384,6 +504,12 @@ func _cancel() -> void:
 
 
 func _finish(message: String) -> void:
+	_steps()
+	if active != "":
+		_state(active, "Unverified", "Cancelled" if stopping else "Failed", (Time.get_ticks_msec() - started) / 1000.0)
+		active = ""
+	output.text += "\n" + message
+	output.scroll_vertical = output.get_line_count()
 	pid = -1
 	scanning = false
 	downloading = false
