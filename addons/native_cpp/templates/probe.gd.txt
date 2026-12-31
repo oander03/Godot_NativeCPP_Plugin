@@ -18,6 +18,6 @@ func _initialize() -> void:
 			node.free()
 		quit(4)
 		return
-	print("CPP_SETUP_OK ", node.call(&"greet"))
+	print("NATIVE_CPP_OK ", node.call(&"greet"))
 	node.free()
 	quit(0)

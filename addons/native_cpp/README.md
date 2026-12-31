@@ -1,12 +1,16 @@
-# C++ Scripting v0.1.9.5
+# NativeC++ v0.1.9.6
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
+## Upgrading to NativeC++
+
+Disable the previous plugin and close Godot. Move its old addon folder outside the project before extracting this ZIP. Keep native_game, .cpp-deps and the tool cache in place. Enable NativeC++ when you reopen the project. The first launch imports previous settings and reuses the existing cache.
+
 ## Try it in a blank project
 
-1. Extract the ZIP beside project.godot. Confirm the path is **addons/cpp_scripting/plugin.cfg**. Keep the complete folder, including hidden files.
-2. Use an official single-precision Godot 4.5 or newer 4.x editor on Windows or Linux x86_64. Open **Project → Project Settings → Plugins** and enable **C++ Scripting**.
-3. Open **Project → Tools → Set Up C++…** in a trusted project. Use each dependency’s action to install, update or repair it. Once all four selected dependencies are ready, click **Build** beside **Close**. This creates or rebuilds the starter and verifies the extension in a separate Godot process. During a build or installation, the same button becomes **Cancel**. Reopen the installer to monitor a running build.
+1. Extract the ZIP beside project.godot. Confirm the path is **addons/native_cpp/plugin.cfg**. Keep the complete folder, including hidden files.
+2. Use an official single-precision Godot 4.5 or newer 4.x editor on Windows or Linux x86_64. Open **Project → Project Settings → Plugins** and enable **NativeC++**.
+3. Open **Project → Tools → NativeC++…** in a trusted project. Use each dependency’s action to install, update or repair it. Once all four selected dependencies are ready, click **Build** beside **Close**. This creates or rebuilds the starter and verifies the extension in a separate Godot process. During a build or installation, the same button becomes **Cancel**. Reopen the installer to monitor a running build.
 4. Edit native_game/src/cpp_hello.cpp. Stop the game and choose **Build** in the installer again. If the editor still uses the previous native library, restart Godot.
 
 The first build compiles the bindings. Later builds reuse object files. The tool does not change your current scene. Attaching C++ to an existing node and generating classes are later milestones.
@@ -15,7 +19,7 @@ The first build compiles the bindings. Later builds reuse object files. The tool
 
 Use the arrow at the right of a dependency name. The selection applies to the next build and is saved per project. The installer remembers valid godot-cpp folders per release and checks both native_game and .cpp-deps. Switching versions of other dependencies clears their custom paths. Pick a folder again to use another destination. Existing files stay in place. Selecting an existing Python or compiler folder returns that row to local tool detection. Open the installer only in trusted projects. It runs the selected Python and compiler and imports the selected SCons package during its background checks.
 
-Auto-pick checks stable release metadata on opening the installer and again on subsequent opens after six hours. It uses Python.org and WinLibs GCC on Windows, PyPI for SCons, and stable godot-cpp tags up to the editor minor version. Auto-pick stays first. The list sorts version numbers from newest to oldest, with GCC above LLVM-MinGW. The installer also checks the LLVM-MinGW release feed for manual selections. The bundled history includes Windows Python 3.12 and later, SCons 4.5.1 and later, and godot-cpp 4.3 and later. Availability depends on package format and verification metadata. Older releases may require an older Python or compiler. Explicit versions stay selected. Offline mode uses saved releases and the bundled catalog. Downloads and updates still require a click.
+Auto-pick checks stable release metadata on opening the installer and again on subsequent opens after six hours. It uses Python.org and WinLibs GCC on Windows, PyPI for SCons, and stable godot-cpp tags up to the editor minor version. Auto-pick stays first. The list sorts version numbers from newest to oldest, with GCC above LLVM-MinGW. The installer also checks the LLVM-MinGW release feed for manual selections. The bundled history includes Windows Python 3.12 and later, SCons 4.5.1 and later, and godot-cpp 4.3 and later. Availability depends on package format and verification metadata. Older releases may require an older Python or compiler. Explicit versions stay selected. Online refreshes save new release entries under Open Cache → catalog for all projects on this computer. The installer checks again when Offline is turned off. While the window stays open, failed feed checks retry every five minutes and successful checks refresh after six hours. Offline mode combines the saved entries with the bundled catalog. Installing offline requires a previously cached archive or an existing installation. Downloads and updates still require a click.
 
 The bundled dependencies.json and plain SConstruct describe the default setup. The editor uses a temporary build script for alternate bindings and stores the older SDK beside the default under native_game/godot-cpp-4.4.1. For a manual build using this option, point the SConscript call at that SDK and use the corresponding SCons version. Download URLs and SHA-256 values for alternate releases are in versions.json. Offline uses the same archive naming scheme for each version.
 
@@ -43,7 +47,7 @@ External godot-cpp builds write generated bindings and object files into the sel
 
 A fresh setup prepares a temporary project inside the project root. It publishes native_game only after the compiled node passes a separate Godot load and method-call test. The editor then discovers game.gdextension through its own scan. Builds use a temporary directory for game objects and the candidate library. Only a verified library replaces the installed one. The installer keeps SDK build products, SCons signatures, offline packages and build logs for reuse or troubleshooting. Stop running games before building. Avoid concurrent builds in the same project. Cancelling during a download may take until the current network read finishes.
 
-The README in native_game explains the standard command-line build and how to extend the trimmed binding profile. Disable the plugin before deleting addons/cpp_scripting. Keep native_game and rebuild if needed. An unrelated native_game folder or modified descriptor is left for a manual build. A changed entry point, removed CppHello or missing greet() also calls for a manual build.
+The README in native_game explains the standard command-line build and how to extend the trimmed binding profile. Disable the plugin before deleting addons/native_cpp. Keep native_game and rebuild if needed. An unrelated native_game folder or modified descriptor is left for a manual build. A changed entry point, removed CppHello or missing greet() also calls for a manual build.
 
 The full compiler output is shown in the dialog. Find the full output.log under the cache's jobs folder. If compilation fails, fix the first compiler error and rerun. On Windows, close other editors and running games if the DLL is locked. First setup needs network access unless the cache has been provisioned. macOS, ARM, double-precision builds, MSVC setup and export automation are outside this version.
 

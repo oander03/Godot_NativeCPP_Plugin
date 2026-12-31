@@ -1,3 +1,7 @@
+# v0.1.9.6 rename checks
+
+NativeC++ replaces C++ Scripting in the plugin metadata, editor UI and addon directory. Check legacy settings and cache reuse when upgrading.
+
 # v0.1.9.4 implementation notes
 
 Godot 4.8 on Linux passed the dialog, dependency controls, offline build with SCons 4.11.1 and standalone launch. A separate preview test confirmed the cache path was revealed. Windows catalog simulation selected GCC 16.2.0 and Python 3.15.3. Both Windows ZIP hashes and required files were checked. Windows rendering and native compilation were not tested.
@@ -76,7 +80,7 @@ Immediate headless editor shutdown after discovering a GDExtension sometimes abo
 
 ## Manual Windows check
 
-Use a blank project at a short path. Enable C++ Scripting. Open the setup dialog and run the default action. Check the log for the selected Python and compiler, wait for Ready and run a scene with a CppHello child. Confirm the greeting. Close Godot, reopen and run again. Edit the greeting and build again. Check that a syntax error leaves the working DLL usable. Disable the addon and rerun the scene. Keep the worker log if any step fails.
+Use a blank project at a short path. Enable NativeC++. Open the setup dialog and run the default action. Check the log for the selected Python and compiler, wait for Ready and run a scene with a CppHello child. Confirm the greeting. Close Godot, reopen and run again. Edit the greeting and build again. Check that a syntax error leaves the working DLL usable. Disable the addon and rerun the scene. Keep the worker log if any step fails.
 
 ## 0.1.1 Windows path fix
 

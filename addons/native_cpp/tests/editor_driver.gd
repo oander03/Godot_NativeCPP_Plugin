@@ -10,7 +10,7 @@ var plugin
 
 
 func _find_plugin(parent: Node) -> Node:
-	if parent.get_script() != null and parent.get_script().resource_path == "res://addons/cpp_scripting/plugin.gd":
+	if parent.get_script() != null and parent.get_script().resource_path == "res://addons/native_cpp/plugin.gd":
 		return parent
 	for child in parent.get_children(true):
 		var found := _find_plugin(child)
@@ -27,7 +27,7 @@ func _process(delta: float) -> void:
 		0:
 			plugin = _find_plugin(get_tree().root)
 			if plugin == null:
-				push_error("Setup plugin missing")
+				push_error("NativeC++ plugin missing")
 				get_tree().quit(1)
 				return
 			plugin.cache = OS.get_environment("CPP_TEST_CACHE")
@@ -134,7 +134,7 @@ func _process(delta: float) -> void:
 				print("DEPENDENCY ", row.get_text(0), " ", row.get_metadata(1), " ", row.get_text(2), " ", row.get_text(3))
 				var folder: String = plugin._folder(row)
 				print("FOLDER ", key, " ", folder)
-				if not DirAccess.dir_exists_absolute(folder) or folder.contains(".cpp-setup-"):
+				if not DirAccess.dir_exists_absolute(folder) or folder.contains(".native-cpp-"):
 					get_tree().quit(9)
 					return
 				if row.get_metadata(1) not in ["Downloaded", "Update Available"] or not row.get_text(2).ends_with(" s"):
@@ -143,7 +143,7 @@ func _process(delta: float) -> void:
 			if plugin.offline.button_pressed and plugin.downloaded_this_run:
 				get_tree().quit(10)
 				return
-			if not plugin.output.text.contains("CPP_SETUP_OK"):
+			if not plugin.output.text.contains("NATIVE_CPP_OK"):
 				get_tree().quit(7)
 				return
 			plugin.window.hide()
@@ -154,14 +154,14 @@ func _process(delta: float) -> void:
 			# Give Godot time to finish rebuilding editor documentation before quitting.
 			delay = 8.0
 		2:
-			EditorInterface.set_plugin_enabled("cpp_scripting", false)
+			EditorInterface.set_plugin_enabled("native_cpp", false)
 			phase = 3
 		3:
 			if _find_plugin(get_tree().root) != null:
 				push_error("Plugin still enabled")
 				get_tree().quit(3)
 				return
-			EditorInterface.set_plugin_enabled("cpp_scripting", true)
+			EditorInterface.set_plugin_enabled("native_cpp", true)
 			phase = 4
 		4:
 			if not _find_plugin(get_tree().root) or not ClassDB.can_instantiate(&"CppHello"):

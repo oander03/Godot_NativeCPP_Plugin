@@ -381,7 +381,7 @@ class Job:
             # Import the same base environment as upstream, with a compiler-specific
             # define in both the SDK and game object action signatures.
             init = ('env = Environment(tools=["default"], PLATFORM="")\n'
-                    f'env.Append(CPPDEFINES=["CPP_SETUP_TOOL_{self.compiler_id}"])\n'
+                    f'env.Append(CPPDEFINES=["NATIVE_CPP_TOOL_{self.compiler_id}"])\n'
                     'Export("env")\n')
             source = source.replace("env = " + original, init + "env = " + original)
         if hasattr(self, "signatures"):
@@ -563,7 +563,7 @@ class Job:
         self.log.flush()
         with (self.opt.job / "output.log").open("rb") as output:
             output.seek(probe_offset)
-            if not any(line.startswith(b"CPP_SETUP_OK ") for line in output):
+            if not any(line.startswith(b"NATIVE_CPP_OK ") for line in output):
                 raise RuntimeError("Godot never confirmed the native node.")
         with tempfile.TemporaryDirectory(dir=stage) as temp:
             candidate = Path(temp) / LIB

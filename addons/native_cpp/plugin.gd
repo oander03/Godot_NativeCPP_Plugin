@@ -1,10 +1,10 @@
 @tool
 extends EditorPlugin
 
-const MENU := "Set Up C++…"
-const BASE := "res://addons/cpp_scripting/"
+const MENU := "NativeC++…"
+const BASE := "res://addons/native_cpp/"
 const EXT := "res://native_game/game.gdextension"
-const CACHE_KEY := "cpp_scripting_v01"
+const CACHE_KEY := "native_cpp_v01"
 
 var window: AcceptDialog
 var heading: Label
@@ -162,7 +162,14 @@ func _load_versions() -> void:
 	default_api = api_hash
 	versions = JSON.parse_string(FileAccess.get_file_as_string(BASE + "versions.json"))
 	var settings := EditorInterface.get_editor_settings()
-	releases = settings.get_project_metadata(CACHE_KEY, "release_history", {}).duplicate(true)
+	_import_catalog()
+	# Preserve old project-only entries without publishing project metadata to other projects.
+	var legacy: Dictionary = settings.get_project_metadata(CACHE_KEY, "release_history", {})
+	for key in DEPS:
+		if legacy.has(key):
+			if not releases.has(key):
+				releases[key] = {}
+			releases[key].merge(legacy[key])
 	for key in DEPS:
 		versions[key].merge(releases.get(key, {}))
 		latest[key] = _newest(key)
@@ -704,7 +711,7 @@ func _choose_directory(raw_path: String) -> void:
 	while DirAccess.dir_exists_absolute(proposed) or FileAccess.file_exists(proposed):
 		proposed = path.path_join("%s-%d" % [name, suffix])
 		suffix += 1
-	var action := "Setup will download and install it in this folder, using a cached copy if available."
+	var action := "NativeC++ will download and install it in this folder, using a cached copy if available."
 	if offline.button_pressed:
 		action = "Offline mode will only install a cached copy in this folder."
 	install_prompt.dialog_text = "%s was not found nearby.\n\n%s\n%s\n\nClick Download to install." % [packages[picking].label, action, proposed]
@@ -1350,8 +1357,19 @@ func _steps() -> void:
 func _enter_tree() -> void:
 	packages = JSON.parse_string(FileAccess.get_file_as_string(BASE + "packages.json"))
 	api_hash = JSON.parse_string(FileAccess.get_file_as_string(BASE + "templates/native_game/dependencies.json")).godot_cpp.api_sha256
+	cache = OS.get_cache_dir().path_join("native_cpp/0.1")
+	# Keep previous installations usable without moving tools or changing absolute paths.
+	var previous := OS.get_cache_dir().path_join("godot-cpp-setup/0.1")
+	if DirAccess.dir_exists_absolute(previous) and not DirAccess.dir_exists_absolute(cache):
+		cache = previous
+	var settings := EditorInterface.get_editor_settings()
+	if not settings.get_project_metadata(CACHE_KEY, "migrated", false):
+		for field in ["release_history", "sdk_paths", "local_tools", "versions", "identities", "selected_folders", "bin", "python", "offline"]:
+			var saved = settings.get_project_metadata("cpp_scripting_v01", field, "__missing__")
+			if str(saved) != "__missing__" and str(settings.get_project_metadata(CACHE_KEY, field, "__missing__")) == "__missing__":
+				settings.set_project_metadata(CACHE_KEY, field, saved)
+		settings.set_project_metadata(CACHE_KEY, "migrated", true)
 	_load_versions()
-	cache = OS.get_cache_dir().path_join("godot-cpp-setup/0.1")
 	request = HTTPRequest.new()
 	request.use_threads = true
 	request.timeout = 150.0
@@ -1359,6 +1377,14 @@ func _enter_tree() -> void:
 	add_child(request)
 	request.request_completed.connect(_download_done)
 	_create_window()
+	var refresh_timer := Timer.new()
+	refresh_timer.wait_time = 300
+	refresh_timer.timeout.connect(func():
+		if window.visible and not busy and not offline.button_pressed:
+			_refresh_catalog()
+	)
+	add_child(refresh_timer)
+	refresh_timer.start()
 	add_tool_menu_item(MENU, _open)
 	set_process(false)
 
@@ -1706,7 +1732,7 @@ func _create_window() -> void:
 		if frame:
 			frame.border_color = EditorInterface.get_editor_theme().get_color("base_color", "Editor").darkened(0.42)
 			window.add_theme_stylebox_override(part, frame)
-	window.title = "C++ Setup  ·  0.1.9.5"
+	window.title = "NativeC++  ·  0.1.9.6"
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().accessibility_description = "Close this window without stopping the build."
 	window.exclusive = false
@@ -1877,6 +1903,7 @@ func _open() -> void:
 	var version := Engine.get_version_info()
 	summary.text = "Godot %d.%d   ·   %s   ·   %s" % [version.major, version.minor, OS.get_name(), Engine.get_architecture_name()]
 	if not busy:
+		_import_catalog()
 		_inventory(true)
 		_audit()
 		_refresh_catalog()
@@ -2372,6 +2399,7 @@ func _offline_changed(enabled: bool) -> void:
 			client.queue_free()
 		fetching.clear()
 	elif window.visible:
+		checked.clear()
 		_refresh_catalog()
 
 
@@ -2410,7 +2438,7 @@ func _fetch_release(key: String, url: String, extra := {}) -> void:
 		elif key == "sdk" and not extra.get("remaining", []).is_empty() and not offline.button_pressed:
 			_sdk_digest(extra.remaining)
 	)
-	if client.request(url, ["User-Agent: Godot-Cpp-Setup"]) != OK:
+	if client.request(url, ["User-Agent: NativeCPP"]) != OK:
 		fetching.erase(key)
 		client.queue_free()
 
@@ -2520,9 +2548,73 @@ func _sdk_digest(candidates: Array) -> void:
 	_fetch_release("sdk", "https://raw.githubusercontent.com/godotengine/godot-cpp/" + entry.commit + "/gdextension/extension_api.json", entry)
 
 
-func _record_version(key: String, id: String, pkg: Dictionary) -> void:
-	if key != "sdk" and (pkg.sha256.length() != 64 or not pkg.sha256.is_valid_hex_number(false)):
+# One immutable entry per release lets concurrent projects refresh independently.
+func _import_catalog() -> void:
+	var directory := cache.path_join("catalog")
+	if not DirAccess.dir_exists_absolute(directory):
 		return
+	var changed := {}
+	for name in DirAccess.get_files_at(directory):
+		if not name.ends_with(".json"):
+			continue
+		var key := name.get_slice("_", 0)
+		var id := name.get_basename().trim_prefix(key + "_")
+		if not versions.has(key) or versions[key].has(id):
+			continue
+		var parser := JSON.new()
+		if parser.parse(FileAccess.get_file_as_string(directory.path_join(name))) != OK or not parser.data is Dictionary:
+			continue
+		var pkg: Dictionary = parser.data
+		if not _valid_release(key, id, pkg):
+			continue
+		if key == "sdk" and int(id.get_slice(".", 1)) > Engine.get_version_info().minor:
+			continue
+		if not releases.has(key):
+			releases[key] = {}
+		releases[key][id] = pkg
+		versions[key][id] = pkg
+		changed[key] = true
+	for key in changed:
+		if latest.has(key):
+			_apply_latest(key)
+
+
+func _valid_release(key: String, id: String, pkg: Dictionary) -> bool:
+	var hash_value = pkg.get("api_sha256" if key == "sdk" else "sha256")
+	if not hash_value is String or hash_value.length() != 64 or not hash_value.is_valid_hex_number(false):
+		return false
+	for field in ["url", "folder", "label"]:
+		if not pkg.get(field) is String or pkg[field].is_empty():
+			return false
+	if not pkg.folder.is_valid_filename() or pkg.folder in [".", ".."] or not id.is_valid_filename():
+		return false
+	var hosts := {"sdk":"codeload.github.com", "python":"www.python.org", "compiler":"github.com", "scons":"files.pythonhosted.org"}
+	return pkg.url.begins_with("https://" + hosts[key] + "/")
+
+
+func _cache_release(key: String, id: String, pkg: Dictionary) -> void:
+	var directory := cache.path_join("catalog")
+	var path := directory.path_join(key + "_" + id + ".json")
+	var content := JSON.stringify(pkg)
+	if FileAccess.file_exists(path) and FileAccess.get_file_as_string(path) == content:
+		return
+	var temp := path + ".%d.tmp" % OS.get_process_id()
+	if DirAccess.make_dir_recursive_absolute(directory) == OK:
+		var file := FileAccess.open(temp, FileAccess.WRITE)
+		if file:
+			file.store_string(content)
+			file.close()
+			if FileAccess.get_file_as_string(temp) == content and DirAccess.rename_absolute(temp, path) == OK:
+				return
+			DirAccess.remove_absolute(temp)
+	_append_terminal("Could not save the offline catalog entry for %s.\n" % pkg.label)
+
+
+func _record_version(key: String, id: String, pkg: Dictionary) -> void:
+	if not _valid_release(key, id, pkg):
+		return
+	if releases.get(key, {}).has(id):
+		_cache_release(key, id, pkg)
 	if versions[key].has(id) or defaults[key].folder == pkg.folder:
 		return
 	for option in versions[key].values():
@@ -2530,6 +2622,7 @@ func _record_version(key: String, id: String, pkg: Dictionary) -> void:
 			return
 	if not releases.has(key):
 		releases[key] = {}
+	_cache_release(key, id, pkg)
 	releases[key][id] = pkg
 	versions[key][id] = pkg
 

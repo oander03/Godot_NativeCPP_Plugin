@@ -29,14 +29,14 @@ def main():
         project = Path(temp) / "My Game"
         test_plugin = project / "addons/setup_test"
         test_plugin.mkdir(parents=True)
-        shutil.copytree(HERE.parent, project / "addons/cpp_scripting")
+        shutil.copytree(HERE.parent, project / "addons/native_cpp")
         shutil.copyfile(HERE / "editor_driver.gd", test_plugin / "test.gd")
         (test_plugin / "plugin.cfg").write_text(
-            '[plugin]\nname="Setup test"\ndescription="Temporary"\nauthor="Test"\n'
+            '[plugin]\nname="NativeC++ test"\ndescription="Temporary"\nauthor="Test"\n'
             'version="1"\nscript="test.gd"\n')
         settings = project / "project.godot"
         settings.write_text('config_version=5\n[editor_plugins]\nenabled=PackedStringArray('
-                            '"res://addons/cpp_scripting/plugin.cfg", "res://addons/setup_test/plugin.cfg")\n')
+                            '"res://addons/native_cpp/plugin.cfg", "res://addons/setup_test/plugin.cfg")\n')
         env = os.environ.copy()
         env["CPP_TEST_CACHE"] = str(opt.cache.resolve() if opt.cache else Path(temp) / "cache")
         env["CPP_TEST_OFFLINE"] = "1" if opt.cache else "0"
