@@ -1,4 +1,4 @@
-# v0.1.6.0 implementation notes
+# v0.1.6.1 implementation notes
 
 ## Scope and decisions
 
@@ -51,3 +51,7 @@ On Linux with Godot 4.8, an existing native_game rebuilt from a cache containing
 ## 0.1.6.0 Setup dialog
 
 Godot 4.8 headless Linux checks covered layout, toggling tool paths, 12-hour times, dependency locations, a single restart notice, 44 live compiler updates, and addon-free startup. Windows appearance still needs visual verification.
+
+## 0.1.6.1 Dependency Installer
+
+The four-column layout, status labels, offline toggle mode and right-aligned actions were checked with simulated 640×480 and 1600×900 editor viewports in Godot 4.8 on Linux.

@@ -13,7 +13,7 @@ var output: TextEdit
 var progress: ProgressBar
 var start: Button
 var cancel: Button
-var offline: CheckBox
+var offline: Button
 var custom_bin: LineEdit
 var custom_python: LineEdit
 var request: HTTPRequest
@@ -44,10 +44,6 @@ var boot_log := ""
 var python_source := "Installed"
 
 
-func _clock(hour: int, minute: int) -> String:
-	return "%d:%02d %s" % [(hour + 11) % 12 + 1, minute, "am" if hour < 12 else "pm"]
-
-
 func _surface(tint: Color, padding: int) -> StyleBoxFlat:
 	var box := StyleBoxFlat.new()
 	box.bg_color = tint
@@ -61,24 +57,24 @@ func _dependencies(layout: VBoxContainer) -> void:
 	panel.add_theme_stylebox_override("panel", _surface(Color(0, 0, 0, 0.11), 12))
 	layout.add_child(panel)
 	var grid := GridContainer.new()
-	grid.columns = 5
+	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", roundi(12 * EditorInterface.get_editor_scale()))
 	grid.add_theme_constant_override("v_separation", roundi(6 * EditorInterface.get_editor_scale()))
 	panel.add_child(grid)
 	for key in ["", "python", "compiler", "sdk", "scons"]:
 		var cells := []
-		var titles := ["Dependency", "Status", "Elapsed", "Location", "Downloaded"]
-		for col in range(5):
+		var titles := ["Dependency", "Status", "Elapsed", "Location"]
+		for col in range(4):
 			var cell := Label.new()
 			grid.add_child(cell)
 			cell.text = titles[col] if key == "" else (DEPS[key] if col == 0 else "—")
 			cell.clip_text = true
 			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			cell.size_flags_stretch_ratio = [1.26, 1.23, 0.83, 0.90, 1.08][col]
+			cell.size_flags_stretch_ratio = [1.24, 1.43, 0.78, 0.85][col]
 			if key == "":
 				cell.modulate.a = 0.78
 				cell.add_theme_font_size_override("font_size", roundi(13 * EditorInterface.get_editor_scale()))
-			if col in [2, 4]:
+			if col == 2:
 				cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			elif col == 1:
 				cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -90,8 +86,15 @@ func _dependencies(layout: VBoxContainer) -> void:
 
 func _state(key: String, value: String, detail: String, seconds := -1.0) -> void:
 	var cells: Array = rows[key]
-	cells[1].text = value
-	cells[1].tooltip_text = value
+	var display := value
+	if value == "Verified":
+		display = "Downloaded"
+	elif value == "Unverified" and detail == "Missing":
+		display = "Not Downloaded"
+	elif value == "Downloaded":
+		display = "Unpacking"
+	cells[1].text = display
+	cells[1].tooltip_text = display
 	var dark := summary.get_theme_color("font_color").get_luminance() > 0.45
 	var color := Color("8cc4ff") if dark else Color("175ca1")
 	if value == "Verified":
@@ -119,21 +122,10 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 			location = detail
 		elif detail == "From cache" or detail.begins_with("Downloaded "):
 			location = "Cache"
-	if detail.begins_with("Downloaded "):
-		var parts := detail.trim_prefix("Downloaded ").split(":")
-		if parts.size() >= 2:
-			var stamp := _clock(int(parts[0]), int(parts[1]))
-			cells[4].text = stamp
-			EditorInterface.get_editor_settings().set_project_metadata(CACHE_KEY, key + "_download", stamp)
 	if value == "Verified":
 		cells[3].text = location
-		if location in ["Cache", "Project"]:
-			cells[4].text = EditorInterface.get_editor_settings().get_project_metadata(CACHE_KEY, key + "_download", "—")
-		else:
-			cells[4].text = "—"
 	elif value == "Unverified":
 		cells[3].text = "—"
-		cells[4].text = "—"
 		cells[1].tooltip_text = detail
 	cells[3].tooltip_text = cells[3].text
 
@@ -171,10 +163,20 @@ func _inventory(reset := false) -> void:
 	var found := {"python": has_py, "compiler": has_cc,
 		"sdk": FileAccess.file_exists(sdk + "SConstruct") and FileAccess.file_exists(sdk + "gdextension/extension_api.json") and FileAccess.get_sha256(sdk + "gdextension/extension_api.json") == "23d807e3f914f7a91b152a8a7b03638d4853f8e642b79f10ce85a43b44340bfd",
 		"scons": FileAccess.file_exists(sc.path_join("SCons/__main__.py")) and FileAccess.file_exists(sc.path_join("SCons/Script/__init__.py"))}
+	# An incomplete installation or an unchecked archive is not a confirmed absence.
+	var uncertain := {
+		"sdk": DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(sdk)) or FileAccess.file_exists(cache.path_join(packages.sdk.folder + ".zip")),
+		"scons": DirAccess.dir_exists_absolute(sc) or FileAccess.file_exists(cache.path_join(str(packages.scons.url).get_file())),
+		"python": py != "" or FileAccess.file_exists(cache.path_join(str(packages.python.url).get_file())),
+		"compiler": bin != "" or FileAccess.file_exists(cache.path_join(str(packages.compiler.url).get_file()))
+	}
 	for key in DEPS:
-		if not reset and rows[key][2].text != "—" and (rows[key][1].text == "Verified") == found[key]:
+		if not reset and rows[key][2].text != "—" and rows[key][1].text == "Downloaded" and found[key]:
 			continue
-		_state(key, "Verified" if found[key] else "Unverified", (cc_location if key == "compiler" else "Installed") if found[key] else "Missing")
+		if found[key]:
+			_state(key, "Verified", cc_location if key == "compiler" else "Installed")
+		else:
+			_state(key, "Unverified", "Needs verification" if uncertain[key] else "Missing")
 
 
 func _steps() -> void:
@@ -246,7 +248,7 @@ func _path_field(parent: Control, hint: String, key: String) -> LineEdit:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup    ·    0.1.6.0"
+	window.title = "C++ Setup    ·    0.1.6.1"
 	window.get_ok_button().text = "Close"
 	window.exclusive = false
 	EditorInterface.get_base_control().add_child(window)
@@ -264,7 +266,7 @@ func _create_window() -> void:
 	var header := HBoxContainer.new()
 	layout.add_child(header)
 	var heading := Label.new()
-	heading.text = "Dependencies"
+	heading.text = "Dependency Installer"
 	heading.add_theme_font_override("font", EditorInterface.get_base_control().get_theme_font("bold", "EditorFonts"))
 	heading.add_theme_font_size_override("font_size", roundi(19 * EditorInterface.get_editor_scale()))
 	header.add_child(heading)
@@ -272,12 +274,15 @@ func _create_window() -> void:
 	summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	summary.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	summary.modulate.a = 0.78
-	_label(layout, "Setup runs native code. Only build projects you trust.")
+	_label(layout, "Detects the C++ dependencies your project needs and installs any that are missing.")
 	_dependencies(layout)
 	var row := HFlowContainer.new()
 	row.add_theme_constant_override("h_separation", roundi(8 * EditorInterface.get_editor_scale()))
 	layout.add_child(row)
-	offline = CheckBox.new()
+	offline = Button.new()
+	offline.toggle_mode = true
+	offline.icon = EditorInterface.get_base_control().get_theme_icon("Unlinked", "EditorIcons")
+	offline.tooltip_text = "Use installed tools and cached downloads only."
 	offline.text = "Offline"
 	offline.button_pressed = EditorInterface.get_editor_settings().get_project_metadata(CACHE_KEY, "offline", false)
 	row.add_child(offline)
@@ -331,9 +336,19 @@ func _create_window() -> void:
 	output.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	output.custom_minimum_size.y = 65 * EditorInterface.get_editor_scale()
 	layout.add_child(output)
-	start = window.add_button("Set Up & Build", true)
+	var footer := window.get_ok_button().get_parent() as HBoxContainer
+	footer.alignment = BoxContainer.ALIGNMENT_END
+	for item in footer.get_children(true):
+		if item is Control and not item is Button:
+			item.size_flags_horizontal = Control.SIZE_SHRINK_END
+	start = Button.new()
+	start.text = "Set Up & Build"
+	start.tooltip_text = "This runs native code. Only build projects you trust."
+	footer.add_child(start)
 	start.pressed.connect(_begin)
-	cancel = window.add_button("Cancel build", true)
+	cancel = Button.new()
+	cancel.text = "Cancel build"
+	footer.add_child(cancel)
 	cancel.pressed.connect(_cancel)
 	cancel.visible = false
 
@@ -350,7 +365,7 @@ func _open() -> void:
 				status.text = "CppHello is ready."
 			output.text = "Project    %s\nCache     %s" % [ProjectSettings.globalize_path("res://native_game"), cache]
 	var available := EditorInterface.get_base_control().get_viewport_rect().size
-	var preferred := Vector2(750, 645) * EditorInterface.get_editor_scale()
+	var preferred := Vector2(620, 645) * EditorInterface.get_editor_scale()
 	var target := Vector2i(preferred.min(available * 0.88))
 	window.min_size = target
 	window.popup_centered(target)
@@ -467,8 +482,7 @@ func _download_done(result: int, code: int, _headers: PackedStringArray, _body: 
 		_finish("Python download failed (HTTP %d, result %d). Retry or select a local Python." % [code, result])
 		return
 	python_source = "Downloaded " + Time.get_time_string_from_system()
-	var now := Time.get_time_dict_from_system()
-	boot_log += "Python downloaded at " + _clock(now.hour, now.minute) + "\n"
+	boot_log += "Python downloaded.\n"
 	output.text = boot_log
 	_unpack_python(request.download_file)
 
