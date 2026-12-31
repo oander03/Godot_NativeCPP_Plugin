@@ -28,7 +28,7 @@ var scanning := false
 var scan_started := false
 var elapsed := 0.0
 var timer := 0.0
-var last_size := -1
+var next_batch := 0
 var downloading := false
 var stopping := false
 
@@ -181,7 +181,7 @@ func _path_field(parent: Control, hint: String, key: String) -> LineEdit:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Scripting  •  Setup 0.1.3"
+	window.title = "C++ Scripting  •  Setup 0.1.4"
 	window.get_ok_button().text = "Close"
 	window.exclusive = false
 	EditorInterface.get_base_control().add_child(window)
@@ -316,7 +316,7 @@ func _begin() -> void:
 		return
 	elapsed = 0
 	stopping = false
-	last_size = -1
+	next_batch = 0
 	_set_busy(true)
 	status.text = "Checking the toolchain…"
 	_inventory(true)
@@ -423,10 +423,36 @@ func _launch() -> void:
 		_finish("Cannot start Python. Choose its executable under Tool paths.")
 
 
+func _read_terminal() -> void:
+	var chunk := ""
+	while true:
+		var path := job.path_join("terminal-%d.txt" % next_batch)
+		if not FileAccess.file_exists(path):
+			break
+		var file := FileAccess.open(path, FileAccess.READ)
+		if not file:
+			break
+		chunk += file.get_as_text()
+		file.close()
+		DirAccess.remove_absolute(path)
+		next_batch += 1
+	if not chunk.is_empty():
+		_append_terminal(chunk)
+
+
+func _append_terminal(chunk: String) -> void:
+	var line := output.get_line_count() - 1
+	output.deselect()
+	output.set_caret_line(line, false)
+	output.set_caret_column(output.get_line(line).length(), false)
+	output.insert_text_at_caret(chunk)
+	output.call_deferred("adjust_viewport_to_caret")
+
+
 func _process(delta: float) -> void:
 	timer += delta
 	elapsed += delta
-	if timer < 0.25:
+	if timer < 0.075:
 		return
 	timer = 0.0
 	_steps()
@@ -438,16 +464,11 @@ func _process(delta: float) -> void:
 		return
 	if pid <= 0:
 		return
-	var log_path := job.path_join("output.log")
-	if FileAccess.file_exists(log_path):
-		var log_file := FileAccess.open(log_path, FileAccess.READ)
-		if log_file and log_file.get_length() != last_size:
-			last_size = log_file.get_length()
-			output.text = boot_log + log_file.get_as_text()
-			output.scroll_vertical = output.get_line_count()
+	_read_terminal()
 	status.text = ("Cancelling…" if stopping else "Setting up and testing C++  •  %d s" % int(elapsed))
 	var result_path := job.path_join("result")
 	if FileAccess.file_exists(result_path):
+		_read_terminal()
 		if FileAccess.get_file_as_string(result_path) == "ok":
 			_register()
 		else:
@@ -508,8 +529,8 @@ func _finish(message: String) -> void:
 	if active != "":
 		_state(active, "Unverified", "Cancelled" if stopping else "Failed", (Time.get_ticks_msec() - started) / 1000.0)
 		active = ""
-	output.text += "\n" + message
-	output.scroll_vertical = output.get_line_count()
+	_read_terminal()
+	_append_terminal("\n" + message + "\n")
 	pid = -1
 	scanning = false
 	downloading = false

@@ -25,6 +25,29 @@ class SetupTests(unittest.TestCase):
         self.job = installer.Job(self.opt, io.StringIO())
         (self.root / "project.godot").write_text("config_version=5\n")
 
+    def test_live_output_while_child_is_running(self):
+        # The child cannot finish until its stdout AND stderr have been published.
+        script = """
+import pathlib, sys, time
+print('start build', flush=True)
+print('compiler diagnostic', file=sys.stderr, flush=True)
+for _ in range(100):
+    data = b''.join(p.read_bytes() for p in sorted(pathlib.Path('.').glob('terminal-*.txt')))
+    if b'compiler diagnostic' in data and b'start build' in data:
+        break
+    time.sleep(0.03)
+else:
+    sys.exit(9)
+print('finished', flush=True)
+"""
+        path = self.root / "output.log"
+        with path.open("w", encoding="utf-8") as log:
+            job = installer.Job(self.opt, log)
+            job.run([sys.executable, "-u", "-c", script], self.root, timeout=10)
+        batches = sorted(self.root.glob("terminal-*.txt"))
+        self.assertGreaterEqual(len(batches), 2)
+        self.assertEqual(b"".join(p.read_bytes() for p in batches), path.read_bytes())
+
     def test_traversal(self):
         for name in ["../escape", "sub/../../escape", "C:/escape", "/escape", "..\\escape"]:
             with self.subTest(name=name):

@@ -3,6 +3,8 @@ extends EditorPlugin
 # Loaded only by the disposable editor test project.
 
 var phase := 0
+var live_updates := 0
+var previous_count := 0
 var delay := 1.0
 var plugin
 
@@ -39,6 +41,16 @@ func _process(delta: float) -> void:
 			phase = 1
 		1:
 			if plugin.busy:
+				var count: int = plugin.output.text.count("Compiling ")
+				if count > previous_count and not plugin.output.text.contains("Linking Shared Library") and not FileAccess.file_exists(plugin.job.path_join("result")):
+					live_updates += 1
+					previous_count = count
+				return
+			print("LIVE_UPDATES ", live_updates)
+			var log_text := FileAccess.get_file_as_string(plugin.job.path_join("output.log"))
+			if live_updates < 2 or not plugin.output.text.contains(log_text):
+				push_error("Build output arrived late or was incomplete")
+				get_tree().quit(8)
 				return
 			print("TEST_STATUS ", plugin.status.text, "\n", plugin.output.text.right(1100))
 			for key in plugin.rows:

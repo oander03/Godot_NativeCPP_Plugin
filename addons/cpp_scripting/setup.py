@@ -87,6 +87,8 @@ class Job:
     def __init__(self, options, log):
         self.opt = options
         self.log = log
+        self.offset = 0
+        self.sequence = 0
         self.active = None
         self.env = os.environ.copy()
         for key in ("PYTHONPATH", "PYTHONHOME", "SCONSFLAGS", "SCONS_LIB_DIR",
@@ -95,6 +97,25 @@ class Job:
 
     def say(self, message):
         print(message, file=self.log, flush=True)
+        self.publish()
+
+    def publish(self):
+        # Never ask Godot to reopen a file held by a Windows child process.
+        # Publish complete lines in closed, ordered batches. Keep output.log intact.
+        path = self.opt.job / "output.log"
+        if not path.is_file():
+            return
+        with path.open("rb") as source:
+            source.seek(self.offset)
+            data = source.read()
+        end = data.rfind(b"\n") + 1
+        if not end:
+            return
+        temp = self.opt.job / "terminal.part"
+        temp.write_bytes(data[:end])
+        temp.replace(self.opt.job / f"terminal-{self.sequence}.txt")
+        self.offset += end
+        self.sequence += 1
 
     def event(self, state, detail=""):
         if not self.active:
@@ -198,7 +219,8 @@ class Job:
                     self.check()
                     if time.monotonic() - start > timeout:
                         raise TimeoutError(f"{args[0]} timed out.")
-                    time.sleep(0.15)
+                    self.publish()
+                    time.sleep(0.075)
             except BaseException:
                 if proc.poll() is None:
                     if WIN:
@@ -209,6 +231,7 @@ class Job:
                         with contextlib.suppress(ProcessLookupError):
                             os.killpg(proc.pid, signal.SIGKILL)
                 raise
+            self.publish()
             if proc.returncode:
                 raise RuntimeError(f"{Path(args[0]).name} exited with code {proc.returncode}. See output above.")
         self.check()
@@ -275,7 +298,7 @@ class Job:
         # Embedded Python ignores PYTHONPATH. Pass the unmodified wheel directory as data.
         script = ("import runpy,sys;sys.path.insert(0,sys.argv.pop(1));"
                   "runpy.run_module('SCons',run_name='__main__',alter_sys=True)")
-        self.run([sys.executable, "-I", "-u", "-c", script, str(scons),
+        self.run([sys.executable, "-I", "-X", "utf8", "-u", "-c", script, str(scons),
                   "-j" + str(min(6, max(1, (os.cpu_count() or 2) - 1))),
                   f"platform={HOST}", "target=template_debug"], root)
         binary = root / ".staging" / LIB

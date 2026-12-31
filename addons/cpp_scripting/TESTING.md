@@ -1,4 +1,4 @@
-# v0.1.3 implementation notes
+# v0.1.4 implementation notes
 
 ## Scope and decisions
 
@@ -17,7 +17,7 @@
 | Command line without the addon | Built Linux template_debug and template_release with SCons 4.9.1. Ran the debug library. No exported player tested. |
 | Edit and rebuild | An unchanged build reused objects. A new greeting appeared in the verification process. |
 | Failed builds | A deliberate C++ compile error and missing class registration each left the installed binary byte-for-byte intact. Cancelling a live build removed the temporary project. |
-| Safety checks | All ten Linux unit tests passed, including checksum, archive traversal, symlink, existing folder and API mismatch cases. |
+| Safety checks | All eleven Linux unit tests passed, including checksum, archive traversal, symlink, existing folder and API mismatch cases. |
 | Windows x86_64 | Downloaded, hashed and unpacked the Python and LLVM-MinGW packages. Cross-compiled a debug DLL with the Linux-hosted LLVM-MinGW 20250319 UCRT toolchain and checked native_game_init and its DLL imports. The Linux cross-build used an alias for the archiver name expected by godot-cpp. The Windows-hosted toolchain uses the native MinGW branch with ar.exe. Windows installation, execution and locked DLL behavior still need a Windows test. |
 
 ## Known headless issue
@@ -39,3 +39,7 @@ The scrollable body isolates text wrapping from window sizing. First and second 
 ## 0.1.3 Dependency status
 
 The editor test checks the initial missing SDK state, four final Verified rows with timings, and native verification output in the terminal. The online worker test used a fresh cache for godot-cpp and SCons on Linux. The dialog size test covered first and second openings at 640×480 and 1600×900. The Windows portable Python download branch still needs a Windows test.
+
+## 0.1.4 Live terminal
+
+The worker publishes complete lines in ordered batches while subprocesses run. The editor appends new batches and follows the caret. The saved output.log remains intact. The Linux Godot 4.8 test observed 55 distinct compiler updates before linking and checked that the final terminal contained the complete log. The subprocess test waits for both stdout and stderr to appear before it exits. Native Windows behavior remains untested.
