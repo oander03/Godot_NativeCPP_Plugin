@@ -7,13 +7,27 @@ const EXT := "res://native_game/game.gdextension"
 const CACHE_KEY := "cpp_scripting_v01"
 
 var window: AcceptDialog
+var heading: Label
+var title_icon: TextureRect
+var log_icon: TextureRect
 var summary: Label
+var subtitle: Label
+var advanced: BoxContainer
+var separator: HSeparator
+var button_icons := {}
 var status: Label
 var output: TextEdit
 var progress: ProgressBar
 var start: Button
 var cancel: Button
 var offline: Button
+var toggle: Button
+var downloaded_this_run := false
+var folders := {}
+var reveal_folder := OS.shell_show_in_file_manager
+var table_header: TreeItem
+var hovered: TreeItem
+var status_icons := {}
 var custom_bin: LineEdit
 var custom_python: LineEdit
 var request: HTTPRequest
@@ -33,6 +47,15 @@ var downloading := false
 var stopping := false
 
 
+const ICON_PATHS := {
+	"package": "M12 2 2.8 7v10l9.2 5 9.2-5V7L12 2ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9.1 5",
+	"log": "m4 5 7 7-7 7m9-1h8",
+	"python": "M6 6V4q0-2 3-2h6q3 0 3 3v4q0 3-3 3H9q-4 0-4 4v1q-3 0-3-3v-4q0-3 3-3h7m6 11v2q0 2-3 2H9q-3 0-3-3v-4q0-3 3-3h6q4 0 4-4V7q3 0 3 3v4q0 3-3 3h-7M9 4.5h.3M15 19.5h.3",
+	"compiler": "m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18",
+	"sdk": "M4 9 2 6l3-3 3 3 2-4h4l2 4 3-3 3 3-2 3 1 9-4 3H7l-4-3 1-9ZM8 11v2m8-2v2m-4-2v4m-8 2h4l1 2h6l1-2h4",
+	"scons": "m12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5",
+	"offline": "M2 2l20 20M2 9q1-1 3-2m4-2q7-1 13 4M5 13q2-2 4-2m5-1 5 3M9 17q3-2 6 0m-3 3h.1",
+}
 const DEPS := {"python":"Python", "compiler":"C++ compiler", "sdk":"godot-cpp 4.5", "scons":"SCons 4.9.1"}
 var rows := {}
 var active := ""
@@ -42,105 +65,131 @@ var retried_wheel := false
 var stopped_at := 0
 var boot_log := ""
 var python_source := "Installed"
-
-
-var ui = preload("res://addons/cpp_scripting/installer_style.gd").new()
-var indicators := {}
-
-
-func _glyph(parent: Control, key: String, color: Color, size := 16) -> TextureRect:
-	var item := TextureRect.new()
-	item.texture = ui.icon(key, color, size)
-	item.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	parent.add_child(item)
-	return item
+var dependencies: Tree
 
 
 func _dependencies(layout: VBoxContainer) -> void:
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", ui.box(ui.layer, 1, 1, 9, ui.edge))
-	layout.add_child(panel)
-	var table := VBoxContainer.new()
-	table.add_theme_constant_override("separation", 0)
-	panel.add_child(table)
-	var colors := {"python": Color("ffcd69") if ui.dark else Color("996300"), "compiler": ui.accent,
-		"sdk": Color("7fd3ee") if ui.dark else Color("087493"), "scons": Color("bca5ff") if ui.dark else Color("7446b7")}
-	for key in ["", "python", "compiler", "sdk", "scons"]:
-		var headline: bool = key == ""
-		var strip := PanelContainer.new()
-		var surface: StyleBoxFlat = ui.box(ui.canvas.lerp(ui.edge, 0.55) if headline else ui.layer, 14, 4, 0)
-		if headline:
-			surface.corner_radius_top_left = ui.px(8)
-			surface.corner_radius_top_right = ui.px(8)
-		else:
-			surface.border_width_top = 1
-			surface.border_color = ui.edge
-		if key == "scons":
-			surface.corner_radius_bottom_left = ui.px(8)
-			surface.corner_radius_bottom_right = ui.px(8)
-		strip.add_theme_stylebox_override("panel", surface)
-		strip.custom_minimum_size.y = ui.px(32 if headline else 41)
-		table.add_child(strip)
-		var line := HBoxContainer.new()
-		line.add_theme_constant_override("separation", ui.px(9))
-		strip.add_child(line)
-		var cells := []
+	dependencies = Tree.new()
+	layout.add_child(dependencies)
+	dependencies.columns = 4
+	dependencies.hide_root = true
+	dependencies.hide_folding = true
+	dependencies.scroll_horizontal_enabled = false
+	dependencies.scroll_vertical_enabled = false
+	dependencies.focus_mode = Control.FOCUS_NONE
+	dependencies.gui_input.connect(_table_input)
+	dependencies.mouse_exited.connect(_hover.bind(null))
+	window.visibility_changed.connect(_hover.bind(null))
+	var root := dependencies.create_item()
+	for col in range(4):
+		dependencies.set_column_clip_content(col, true)
+		dependencies.set_column_expand_ratio(col, [29, 33, 19, 19][col])
+	# A regular row keeps the header aligned with the same cell padding and font.
+	table_header = _table_row(root)
+	for col in range(4):
+		table_header.set_text(col, ["Dependency", "Status", "Elapsed", "Location"][col])
+	for key in DEPS:
+		var item := _table_row(root)
+		rows[key] = item
+		item.set_metadata(0, key)
+		item.set_text(0, DEPS[key])
+		item.set_text(2, "—")
+		item.set_text(3, "—")
+
+
+func _table_row(root: TreeItem) -> TreeItem:
+	var item := dependencies.create_item(root)
+	for col in range(4):
+		item.set_selectable(col, false)
+		if col >= 2:
+			item.set_text_alignment(col, HORIZONTAL_ALIGNMENT_CENTER)
+	return item
+
+
+func _folder(item: TreeItem) -> String:
+	if not item or item == table_header or item.get_text(1) != "Downloaded":
+		return ""
+	var key: String = item.get_metadata(0)
+	var path: String = folders.get(key, "")
+	if key == "sdk":
+		# Fresh installs move out of a staging directory after the build.
+		var installed := ProjectSettings.globalize_path("res://native_game/godot-cpp")
+		if DirAccess.dir_exists_absolute(installed):
+			return installed
+	if path.is_absolute_path() and DirAccess.dir_exists_absolute(path):
+		return path
+	return ""
+
+
+func _hover(item: TreeItem) -> void:
+	if item == table_header:
+		item = null
+	if hovered == item:
+		return
+	if hovered:
 		for col in range(4):
-			var slot := HBoxContainer.new()
-			slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			slot.size_flags_stretch_ratio = [1.45, 1.43, 0.8, 0.93][col]
-			slot.add_theme_constant_override("separation", ui.px(8))
-			line.add_child(slot)
-			if col == 2:
-				slot.alignment = BoxContainer.ALIGNMENT_END
-			elif col == 3:
-				slot.alignment = BoxContainer.ALIGNMENT_CENTER
-			if not headline and col == 0:
-				_glyph(slot, key, colors[key], 19)
-			if not headline and col == 1:
-				var pill := PanelContainer.new()
-				pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-				slot.add_child(pill)
-				var group := HBoxContainer.new()
-				group.add_theme_constant_override("separation", ui.px(5))
-				pill.add_child(group)
-				indicators[key] = [pill, _glyph(group, "pending", ui.accent, 14)]
-				slot = group
-			var cell := Label.new()
-			slot.add_child(cell)
-			cell.text = ["DEPENDENCY", "STATUS", "ELAPSED", "LOCATION"][col] if headline else (DEPS[key] if col == 0 else "—")
-			if headline:
-				ui.font(cell, 11, ui.muted, "bold")
-			else:
-				ui.font(cell, 14 if col == 0 else 12 if col in [1, 2] else 13, ui.ink if col == 0 else ui.muted, "source" if col == 2 else "")
-			cells.append(cell)
-		if not headline:
-			rows[key] = cells
+			hovered.set_custom_bg_color(col, Color.TRANSPARENT)
+	hovered = item
+	dependencies.mouse_default_cursor_shape = Control.CURSOR_ARROW
+	if item:
+		var tint := Color(dependencies.get_theme_color("accent_color", "Editor"), 0.18)
+		for col in range(4):
+			item.set_custom_bg_color(col, tint)
+		if not _folder(item).is_empty():
+			dependencies.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+
+func _table_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		_hover(dependencies.get_item_at_position(event.position))
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		var item := dependencies.get_item_at_position(event.position)
+		var path := _folder(item)
+		if not path.is_empty():
+			if reveal_folder.call(path, true) != OK:
+				_append_terminal("Could not open " + path + "\n")
+		dependencies.accept_event()
+
+
+func _status_icons(theme: Theme, size: int) -> void:
+	status_icons["Downloaded"] = theme.get_icon("StatusSuccess", "EditorIcons")
+	var symbols := {
+		"Not Downloaded": ["warning_color", "M7 12h10"],
+		"Unverified": ["font_color", "M8.5 9a3.5 3.3 0 1 1 5.2 3L12 13v1m0 3v.2"],
+		"Checking": ["accent_color", "M12 6v6l4 2"],
+		"Downloading": ["accent_color", "M12 6v11m-5-5 5 5 5-5"],
+		"Unpacking": ["accent_color", "M6 9l6-3 6 3-6 3-6-3zm0 5 6 3 6-3"],
+	}
+	var bg := theme.get_color("base_color", "Editor").to_html(false)
+	for name in symbols:
+		var color := theme.get_color(symbols[name][0], "Editor").to_html(false)
+		var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="10.5" fill="#%s"/><path d="%s" fill="none" stroke="#%s" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' % [color, symbols[name][1], bg]
+		var image := Image.new()
+		if image.load_svg_from_string(svg, size / 24.0) == OK:
+			status_icons[name] = ImageTexture.create_from_image(image)
+
+
+func _style_status(item: TreeItem) -> void:
+	var state := item.get_text(1)
+	var color: String = {"Downloaded":"success_color", "Not Downloaded":"warning_color", "Unverified":"font_color"}.get(state, "accent_color")
+	item.set_icon(1, status_icons.get(state, status_icons["Checking"]))
+	item.set_custom_color(1, dependencies.get_theme_color(color, "Editor"))
 
 
 func _state(key: String, value: String, detail: String, seconds := -1.0) -> void:
-	var cells: Array = rows[key]
+	var item: TreeItem = rows[key]
 	var display := value
 	if value == "Verified":
 		display = "Downloaded"
 	elif value == "Unverified" and detail == "Missing":
 		display = "Not Downloaded"
 	elif value == "Downloaded":
+		downloaded_this_run = true
 		display = "Unpacking"
-	cells[1].text = display
-	cells[1].tooltip_text = display
-	var color: Color = ui.accent
-	var symbol := "pending"
-	if value == "Verified":
-		color = ui.good
-		symbol = "check"
-	elif value == "Unverified":
-		color = ui.warn if detail == "Missing" else ui.muted
-		symbol = "missing" if detail == "Missing" else "pending"
-	cells[1].add_theme_color_override("font_color", color)
-	indicators[key][0].add_theme_stylebox_override("panel", ui.box(Color(color, 0.10), 8, 3, 12))
-	indicators[key][1].texture = ui.icon(symbol, color, 14)
-	cells[2].text = "—" if seconds < 0 else ("<0.01 s" if seconds < 0.005 else "%.2f s" % seconds)
+	item.set_text(1, display)
+	item.set_tooltip_text(1, detail if value == "Unverified" else display)
+	_style_status(item)
+	item.set_text(2, "—" if seconds < 0 else ("<0.01 s" if seconds < 0.005 else "%.2f s" % seconds))
 	var location := "—"
 	if key == "sdk":
 		location = "Project"
@@ -159,12 +208,12 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 			location = detail
 		elif detail == "From cache" or detail.begins_with("Downloaded "):
 			location = "Cache"
-	if value == "Verified":
-		cells[3].text = location
-	elif value == "Unverified":
-		cells[3].text = "—"
-		cells[1].tooltip_text = detail
-	cells[3].tooltip_text = cells[3].text
+	item.set_text(3, location if value == "Verified" else "—")
+	var path := _folder(item)
+	item.set_tooltip_text(0, path)
+	item.set_tooltip_text(3, path)
+	if hovered == item:
+		dependencies.mouse_default_cursor_shape = Control.CURSOR_ARROW if path.is_empty() else Control.CURSOR_POINTING_HAND
 
 
 func _inventory(reset := false) -> void:
@@ -173,6 +222,8 @@ func _inventory(reset := false) -> void:
 	var py := custom_python.text.strip_edges()
 	var bin := custom_bin.text.strip_edges()
 	var has_py := FileAccess.file_exists(py) if py != "" else false
+	var py_folder := py.get_base_dir() if has_py else ""
+	var cc_folder := ""
 	var has_cc := false
 	var cc_location := "System"
 	paths.append(cache.path_join(packages.compiler.folder).path_join("bin"))
@@ -182,8 +233,9 @@ func _inventory(reset := false) -> void:
 	for folder in paths:
 		if not folder.is_absolute_path() or folder.to_lower().contains("windowsapps"):
 			continue
-		if py == "" and FileAccess.file_exists(folder.path_join("python.exe" if win else "python3")):
+		if py == "" and not has_py and FileAccess.file_exists(folder.path_join("python.exe" if win else "python3")):
 			has_py = true
+			py_folder = folder
 		if bin == "" or folder == bin:
 			var complete := true
 			for exe in ["g++", "gcc", "ar"]:
@@ -191,12 +243,17 @@ func _inventory(reset := false) -> void:
 					complete = false
 			if complete and not has_cc:
 				has_cc = true
+				cc_folder = folder
 				if bin != "":
 					cc_location = "Custom"
 				elif folder == cache.path_join(packages.compiler.folder).path_join("bin"):
 					cc_location = "Cache"
 	var sdk := "res://native_game/godot-cpp/"
 	var sc := cache.path_join(packages.scons.folder)
+	var portable := cache.path_join(packages.python.folder)
+	if win and py == "" and FileAccess.file_exists(portable.path_join("python.exe")):
+		py_folder = portable
+	var detected := {"python": py_folder, "compiler": cc_folder, "sdk": ProjectSettings.globalize_path(sdk), "scons": sc}
 	var found := {"python": has_py, "compiler": has_cc,
 		"sdk": FileAccess.file_exists(sdk + "SConstruct") and FileAccess.file_exists(sdk + "gdextension/extension_api.json") and FileAccess.get_sha256(sdk + "gdextension/extension_api.json") == "23d807e3f914f7a91b152a8a7b03638d4853f8e642b79f10ce85a43b44340bfd",
 		"scons": FileAccess.file_exists(sc.path_join("SCons/__main__.py")) and FileAccess.file_exists(sc.path_join("SCons/Script/__init__.py"))}
@@ -208,8 +265,9 @@ func _inventory(reset := false) -> void:
 		"compiler": bin != "" or FileAccess.file_exists(cache.path_join(str(packages.compiler.url).get_file()))
 	}
 	for key in DEPS:
-		if not reset and rows[key][2].text != "—" and rows[key][1].text == "Downloaded" and found[key]:
+		if not reset and rows[key].get_text(2) != "—" and rows[key].get_text(1) == "Downloaded" and found[key]:
 			continue
+		folders[key] = detected[key]
 		if found[key]:
 			_state(key, "Verified", cc_location if key == "compiler" else "Installed")
 		else:
@@ -227,9 +285,11 @@ func _steps() -> void:
 		var item = JSON.parse_string(file.get_as_text())
 		file.close()
 		seen += 1
-		if not item is Array or item.size() != 4 or not rows.has(item[0]):
+		if not item is Array or item.size() not in [4, 5] or not rows.has(item[0]):
 			continue
 		var key: String = item[0]
+		if item.size() == 5 and item[1] == "Verified" and item[4] is String:
+			folders[key] = item[4]
 		var seconds: float = item[2]
 		if key == "python":
 			seconds = (Time.get_ticks_msec() - started) / 1000.0
@@ -240,7 +300,7 @@ func _steps() -> void:
 		active = "" if item[1] in ["Verified", "Unverified"] else key
 		_state(key, item[1], item[3], seconds)
 	if active != "":
-		rows[active][2].text = "%.2f s" % ((Time.get_ticks_msec() - started) / 1000.0)
+		rows[active].set_text(2, "%.2f s" % ((Time.get_ticks_msec() - started) / 1000.0))
 
 
 func _enter_tree() -> void:
@@ -278,17 +338,115 @@ func _label(parent: Control, value: String) -> Label:
 func _path_field(parent: Control, hint: String, key: String) -> LineEdit:
 	var field := LineEdit.new()
 	field.placeholder_text = hint
+	field.tooltip_text = hint
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	field.text = EditorInterface.get_editor_settings().get_project_metadata(CACHE_KEY, key, "")
 	parent.add_child(field)
 	return field
 
 
+func _tool_icon(key: String, color: Color, size: int) -> Texture2D:
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="%s" stroke="#%s" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.85"/></svg>' % [ICON_PATHS[key], color.to_html(false)]
+	var image := Image.new()
+	if image.load_svg_from_string(svg, size / 24.0) != OK:
+		return null
+	return ImageTexture.create_from_image(image)
+
+
+func _section_icon(parent: HBoxContainer) -> TextureRect:
+	var icon := TextureRect.new()
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	parent.add_child(icon)
+	return icon
+
+
+func _style_table(theme: Theme) -> void:
+	var scale := EditorInterface.get_editor_scale()
+	var base := theme.get_color("base_color", "Editor")
+	var ink := theme.get_color("font_color", "Editor")
+	var frame := StyleBoxFlat.new()
+	frame.bg_color = base.darkened(0.15)
+	frame.border_color = base.lerp(ink, 0.16)
+	frame.set_corner_radius_all(roundi(9 * scale))
+	frame.set_border_width_all(maxi(1, roundi(scale)))
+	frame.content_margin_left = roundi(8 * scale)
+	frame.content_margin_right = frame.content_margin_left
+	frame.content_margin_top = roundi(4 * scale)
+	frame.content_margin_bottom = frame.content_margin_top
+	dependencies.add_theme_stylebox_override("panel", frame)
+	for col in range(4):
+		table_header.set_custom_bg_color(col, base.lerp(ink, 0.05))
+	# Hover is handled across the whole row, with no persistent selection.
+	for style in ["hovered", "hovered_dimmed", "selected", "selected_focus", "cursor", "cursor_unfocused"]:
+		dependencies.add_theme_stylebox_override(style, StyleBoxEmpty.new())
+	dependencies.add_theme_constant_override("draw_guides", 1)
+	dependencies.add_theme_color_override("guide_color", Color(ink, 0.09))
+
+
+func _refresh_theme() -> void:
+	var theme := EditorInterface.get_editor_theme()
+	var size := theme.get_icon("Tools", "EditorIcons").get_width()
+	var dark := theme.get_color("font_color", "Editor").get_luminance() > 0.45
+	var accent := theme.get_color("accent_color", "Editor")
+	var main_size := theme.get_font_size("main_size", "EditorFonts")
+	heading.add_theme_font_size_override("font_size", roundi(main_size * 1.43))
+	summary.add_theme_font_size_override("font_size", roundi(main_size * 0.86))
+	summary.add_theme_color_override("font_color", Color(theme.get_color("font_color", "Editor"), 0.58))
+	title_icon.texture = _tool_icon("package", accent, roundi(size * 1.5))
+	log_icon.texture = _tool_icon("log", accent, size)
+	_style_table(theme)
+	_status_icons(theme, size)
+	for button in [offline, toggle]:
+		for state in ["pressed", "hover_pressed"]:
+			button.add_theme_color_override("font_" + state + "_color", accent)
+			button.add_theme_color_override("icon_" + state + "_color", accent)
+	var colors := {
+		"python": Color("ffcd69") if dark else Color("996300"),
+		"compiler": theme.get_color("accent_color", "Editor"),
+		"sdk": Color("7fd3ee") if dark else Color("087493"),
+		"scons": Color("bca5ff") if dark else Color("7446b7"),
+	}
+	offline.icon = _tool_icon("offline", theme.get_color("font_color", "Editor"), size)
+	for key in rows:
+		var item: TreeItem = rows[key]
+		item.set_icon(0, _tool_icon(key, colors[key], size))
+		if item.get_text(1) != "":
+			_style_status(item)
+	var face := "output_source" if theme.has_font("output_source", "EditorFonts") else "source"
+	output.add_theme_font_override("font", theme.get_font(face, "EditorFonts"))
+	output.add_theme_font_size_override("font_size", theme.get_font_size(face + "_size", "EditorFonts"))
+	status.add_theme_color_override("font_color", theme.get_color("accent_color", "Editor"))
+	for button in button_icons:
+		button.icon = theme.get_icon(button_icons[button], "EditorIcons")
+
+
+func _apply_spacing(layout: VBoxContainer, toolbar: HFlowContainer, footer: HBoxContainer) -> void:
+	# Keep the editor's control styles, with one scaled gap between controls.
+	var gap := 2 * roundi(4 * EditorInterface.get_editor_scale())
+	var panel := EditorInterface.get_editor_theme().get_stylebox("panel", "AcceptDialog").duplicate() as StyleBox
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		panel.set_content_margin(side, gap)
+	window.add_theme_stylebox_override("panel", panel)
+	window.add_theme_constant_override("buttons_separation", gap)
+	for box in [layout, summary.get_parent(), advanced, status.get_parent()]:
+		box.add_theme_constant_override("separation", gap)
+	# AcceptDialog inserts a zero-width spacer after Close, creating two gaps.
+	footer.add_theme_constant_override("separation", gap >> 1)
+	start.get_parent().add_theme_constant_override("separation", gap)
+	toolbar.add_theme_constant_override("h_separation", gap)
+	toolbar.add_theme_constant_override("v_separation", gap)
+	separator.add_theme_constant_override("separation", 1)
+	# Avoid adding the theme's internal label margins to the gap.
+	var empty := StyleBoxEmpty.new()
+	for label in layout.find_children("*", "Label", true, false):
+		label.add_theme_stylebox_override("normal", empty)
+
+
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup    ·    0.1.6.2"
+	window.title = "C++ Setup  ·  0.1.6.3"
 	window.get_ok_button().text = "Close"
 	window.exclusive = false
-	window.add_theme_stylebox_override("panel", ui.box(ui.canvas, 16, 14, 7))
 	EditorInterface.get_base_control().add_child(window)
 	# Wrapped labels initially have zero available width. Keep their transient
 	# minimum height out of the dialog's size calculation.
@@ -299,53 +457,47 @@ func _create_window() -> void:
 	var layout := VBoxContainer.new()
 	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	layout.add_theme_constant_override("separation", roundi(9 * EditorInterface.get_editor_scale()))
 	scroll.add_child(layout)
 	var header := HBoxContainer.new()
 	layout.add_child(header)
-	header.add_theme_constant_override("separation", ui.px(9))
-	_glyph(header, "package", ui.accent, 25)
-	var heading := Label.new()
+	title_icon = _section_icon(header)
+	heading = Label.new()
 	heading.text = "Dependency Installer"
-	ui.font(heading, 20, ui.ink, "bold")
+	heading.theme_type_variation = "HeaderMedium"
 	header.add_child(heading)
 	summary = _label(header, "")
 	summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	summary.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	ui.font(summary, 12, ui.muted)
-	var subtitle := _label(layout, "Detects the C++ dependencies your project needs and installs any that are missing.")
-	ui.font(subtitle, 13, ui.muted)
+	subtitle = _label(layout, "Detects the C++ dependencies your project needs and installs any that are missing.")
 	_dependencies(layout)
 	var row := HFlowContainer.new()
-	row.add_theme_constant_override("h_separation", roundi(8 * EditorInterface.get_editor_scale()))
 	layout.add_child(row)
 	offline = Button.new()
 	offline.toggle_mode = true
-	ui.button(offline, "offline")
 	offline.tooltip_text = "Use installed tools and cached downloads only."
 	offline.text = "Offline"
 	offline.button_pressed = EditorInterface.get_editor_settings().get_project_metadata(CACHE_KEY, "offline", false)
 	row.add_child(offline)
-	var toggle := Button.new()
+	toggle = Button.new()
 	toggle.toggle_mode = true
 	toggle.text = "Tool paths"
-	ui.button(toggle, "tools")
+	button_icons[toggle] = "Tools"
 	row.add_child(toggle)
 	var open_cache := Button.new()
 	open_cache.text = "Open cache"
-	ui.button(open_cache, "folder")
+	button_icons[open_cache] = "Folder"
 	open_cache.tooltip_text = cache
 	open_cache.pressed.connect(_open_cache)
 	row.add_child(open_cache)
 	var open_project := Button.new()
 	open_project.text = "Source files"
-	ui.button(open_project, "files")
+	button_icons[open_project] = "Script"
 	open_project.pressed.connect(func():
 		var path := ProjectSettings.globalize_path("res://native_game")
 		OS.shell_open(path if DirAccess.dir_exists_absolute(path) else ProjectSettings.globalize_path("res://"))
 	)
 	row.add_child(open_project)
-	var advanced := VBoxContainer.new()
+	advanced = BoxContainer.new()
 	layout.add_child(advanced)
 	advanced.visible = false
 	toggle.toggled.connect(advanced.set_visible)
@@ -353,22 +505,21 @@ func _create_window() -> void:
 	custom_python = _path_field(advanced, "Python executable · Auto-detect", "python")
 	custom_bin.text_changed.connect(func(_value): _inventory(true))
 	custom_python.text_changed.connect(func(_value): _inventory(true))
+	separator = HSeparator.new()
+	layout.add_child(separator)
 	var log_header := HBoxContainer.new()
 	layout.add_child(log_header)
-	log_header.add_theme_constant_override("separation", ui.px(7))
-	_glyph(log_header, "log", ui.accent, 17)
+	log_icon = _section_icon(log_header)
 	var caption := Label.new()
 	caption.text = "Build log"
-	caption.add_theme_font_override("font", EditorInterface.get_base_control().get_theme_font("bold", "EditorFonts"))
-	ui.font(caption, 14, ui.ink)
+	caption.theme_type_variation = "HeaderSmall"
 	log_header.add_child(caption)
 	status = _label(log_header, "")
 	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	ui.font(status, 12, ui.accent)
 	var copy := Button.new()
 	copy.flat = true
-	copy.icon = ui.icon("copy", ui.muted)
+	button_icons[copy] = "ActionCopy"
 	copy.tooltip_text = "Copy build log"
 	copy.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	copy.pressed.connect(func(): DisplayServer.clipboard_set(output.text))
@@ -379,33 +530,35 @@ func _create_window() -> void:
 	layout.add_child(progress)
 	output = TextEdit.new()
 	output.editable = false
-	ui.font(output, 12, Color("c7d3e6"), "source")
-	output.add_theme_constant_override("line_spacing", ui.px(4))
-	output.add_theme_color_override("font_readonly_color", Color("c7d3e6"))
-	output.add_theme_stylebox_override("read_only", ui.box(Color("0e131c"), 12, 9, 8, ui.edge))
 	output.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	output.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	output.custom_minimum_size.y = 65 * EditorInterface.get_editor_scale()
+	output.custom_minimum_size.y = 50 * EditorInterface.get_editor_scale()
 	layout.add_child(output)
 	var footer := window.get_ok_button().get_parent() as HBoxContainer
-	ui.button(window.get_ok_button())
-	footer.add_theme_constant_override("separation", ui.px(8))
 	footer.alignment = BoxContainer.ALIGNMENT_END
+	window.get_ok_button().size_flags_horizontal = Control.SIZE_SHRINK_END
 	for item in footer.get_children(true):
 		if item is Control and not item is Button:
 			item.size_flags_horizontal = Control.SIZE_SHRINK_END
+	var actions := HBoxContainer.new()
+	footer.add_child(actions)
 	start = Button.new()
 	start.text = "Set Up & Build"
 	start.tooltip_text = "This runs native code. Only build projects you trust."
-	ui.button(start, "play", true)
-	footer.add_child(start)
+	button_icons[start] = "Play"
+	actions.add_child(start)
 	start.pressed.connect(_begin)
 	cancel = Button.new()
 	cancel.text = "Cancel build"
-	ui.button(cancel)
-	footer.add_child(cancel)
+	button_icons[cancel] = "Stop"
+	actions.add_child(cancel)
 	cancel.pressed.connect(_cancel)
 	cancel.visible = false
+	var refresh := func():
+		_refresh_theme()
+		_apply_spacing(layout, row, footer)
+	refresh.call()
+	layout.theme_changed.connect(refresh)
 
 
 func _open() -> void:
@@ -420,8 +573,17 @@ func _open() -> void:
 				status.text = "CppHello is ready."
 			output.text = "Project    %s\nCache     %s" % [ProjectSettings.globalize_path("res://native_game"), cache]
 	var available := EditorInterface.get_base_control().get_viewport_rect().size
-	var preferred := Vector2(620, 645) * EditorInterface.get_editor_scale()
+	var preferred := Vector2(600, 560) * EditorInterface.get_editor_scale()
 	var target := Vector2i(preferred.min(available * 0.88))
+	# Leave space for the live log even with both tool paths open.
+	var compact := target.y < 505 * EditorInterface.get_editor_scale()
+	subtitle.visible = not compact
+	separator.visible = not compact
+	advanced.vertical = not compact
+	if compact:
+		dependencies.remove_theme_constant_override("v_separation")
+	else:
+		dependencies.add_theme_constant_override("v_separation", roundi(5 * EditorInterface.get_editor_scale()))
 	window.min_size = target
 	window.popup_centered(target)
 
@@ -483,6 +645,7 @@ func _begin() -> void:
 	_inventory(true)
 	seen = 0
 	retried_wheel = false
+	downloaded_this_run = false
 	stopped_at = 0
 	active = "python"
 	started = Time.get_ticks_msec()
@@ -569,6 +732,7 @@ func _unpack_python(archive: String) -> void:
 		_finish("Cannot install Python. Check the cache for an incomplete installation.")
 		return
 	if archive.begins_with(job):
+		downloaded_this_run = true
 		DirAccess.rename_absolute(archive, cache.path_join(str(packages.python.url).get_file()))
 	_launch()
 
@@ -684,6 +848,9 @@ func _worker_exit() -> void:
 
 
 func _register() -> void:
+	folders.sdk = ProjectSettings.globalize_path("res://native_game/godot-cpp")
+	rows.sdk.set_tooltip_text(0, folders.sdk)
+	rows.sdk.set_tooltip_text(3, folders.sdk)
 	# Let the editor discover the descriptor. An explicit load here would race
 	# its scan and could leave fresh game processes without this extension.
 	pid = -1
@@ -695,10 +862,16 @@ func _register() -> void:
 	_poll_registration()
 
 
+func _load_notice(loaded: bool) -> String:
+	if downloaded_this_run:
+		return "Restart Godot to load the new build." if loaded else "Reopen the project to load CppHello."
+	return "Build verified." if loaded else "Build verified. CppHello hasn’t loaded yet."
+
+
 func _poll_registration() -> void:
 	var fs := EditorInterface.get_resource_filesystem()
 	if elapsed > 30.0:
-		_finish("Reopen the project to load CppHello.")
+		_finish(_load_notice(false))
 		return
 	if fs.is_scanning():
 		return
@@ -707,11 +880,11 @@ func _poll_registration() -> void:
 		fs.scan()
 		return
 	if was_loaded:
-		_finish("Restart Godot to load the new build.")
+		_finish(_load_notice(true))
 	elif GDExtensionManager.is_extension_loaded(EXT) and ClassDB.class_exists(&"CppHello") and ClassDB.can_instantiate(&"CppHello"):
 		_finish("Ready. Add CppHello to your scene and run it.")
 	elif elapsed > 5.0:
-		_finish("Reopen the project to load CppHello.")
+		_finish(_load_notice(false))
 
 
 func _cancel() -> void:

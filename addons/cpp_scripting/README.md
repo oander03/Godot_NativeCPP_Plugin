@@ -1,4 +1,4 @@
-# C++ Scripting v0.1.6.2
+# C++ Scripting v0.1.6.3
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
@@ -41,6 +41,12 @@ python tests/smoke.py --godot "/absolute/path/to/Godot"
 The second command runs a real build in a temporary project. It downloads prerequisites unless you append --cache followed by a populated cache directory. It exercises the setup button, disables and reenables the plugin, then deletes the temporary addon and runs a separate game process. See TESTING.md for results and limitations.
 
 ## Dependency status
+
+The installer follows your Godot editor theme, including fonts, colors, spacing and icons. On short screens, the two Tool paths fields sit side by side and the description is hidden to leave room for the build log.
+
+Hover over a dependency to highlight it. Click anywhere on a Downloaded row to open the folder containing the tool or bindings. The tooltip shows its path. Missing and unverified rows have no folder action. Offline and Tool paths use the editor accent color when active.
+
+The restart reminder only appears when a run downloads a new package and Godot needs to reload the extension. A cached rebuild can still leave the previous native library in the running editor. If you see the old behavior, reopen the project.
 
 The four rows show Python, the C++ compiler, godot-cpp and SCons. Opening the dialog checks local files and the SDK API hash without executing installed tools. Downloaded means the required files were found, including tools already installed on your system. The build action checks the selected Python, tests C++17 compilation and linking, checks SDK files and runs the pinned SCons build. Not Downloaded means no installation was found. Unverified means the check was inconclusive, an installation is incomplete or a cached archive still needs verification.
 

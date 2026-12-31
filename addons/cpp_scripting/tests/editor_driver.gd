@@ -34,7 +34,7 @@ func _process(delta: float) -> void:
 			plugin._open()
 			plugin.offline.button_pressed = OS.get_environment("CPP_TEST_OFFLINE") == "1"
 			print("TEST_START ", plugin.summary.text)
-			if plugin.rows["sdk"][1].text not in ["Unverified", "Not Downloaded"]:
+			if plugin.rows["sdk"].get_text(1) not in ["Unverified", "Not Downloaded"]:
 				get_tree().quit(5)
 				return
 			plugin.start.pressed.emit()
@@ -54,11 +54,19 @@ func _process(delta: float) -> void:
 				return
 			print("TEST_STATUS ", plugin.status.text, "\n", plugin.output.text.right(1100))
 			for key in plugin.rows:
-				var row: Array = plugin.rows[key]
-				print("DEPENDENCY ", key, " ", row[1].text, " ", row[2].text, " ", row[3].text)
-				if row[1].text != "Downloaded" or not row[2].text.ends_with(" s"):
+				var row: TreeItem = plugin.rows[key]
+				print("DEPENDENCY ", key, " ", row.get_text(1), " ", row.get_text(2), " ", row.get_text(3))
+				var folder: String = plugin._folder(row)
+				print("FOLDER ", key, " ", folder)
+				if not DirAccess.dir_exists_absolute(folder) or folder.contains(".cpp-"):
+					get_tree().quit(9)
+					return
+				if row.get_text(1) != "Downloaded" or not row.get_text(2).ends_with(" s"):
 					get_tree().quit(6)
 					return
+			if plugin.offline.button_pressed and plugin.downloaded_this_run:
+				get_tree().quit(10)
+				return
 			if not plugin.output.text.contains("CPP_SETUP_OK"):
 				get_tree().quit(7)
 				return

@@ -1,4 +1,4 @@
-# v0.1.6.2 implementation notes
+# v0.1.6.3 implementation notes
 
 ## Scope and decisions
 
@@ -61,3 +61,13 @@ The four-column layout, status labels, offline toggle mode and right-aligned act
 The installer uses local light and dark styles, status icons and a dedicated button for copying the build log. The worker and build process are unchanged.
 
 All 15 Python tests passed. Godot 4.8 on Linux passed both simulated viewport checks with Tool paths expanded and collapsed. The headless build test recorded 50 live updates, verified CppHello and launched the scene with the addon removed. Native Windows rendering and clipboard interaction still need a desktop check.
+
+## 0.1.6.3 Godot editor theme
+
+The dependency list now uses a native Tree. A headless layout check verifies that the last row and terminal fit in the dialog with Tool paths open and closed. Godot 4.5 and 4.8 on Linux passed the small and desktop viewport checks. The 4.8 editor supplied both dark and light theme settings in separate test runs. The preview uses the default dark theme measurements with sample Windows output.
+
+All 15 Python tests passed. A Godot 4.8 build using pinned packages from a local cache produced 48 live compiler updates before linking, verified CppHello and ran the scene with the addon removed. Native Windows rendering and clipboard use still require desktop verification.
+
+## 0.1.6.3 Dependency interactions
+
+The Linux dialog tests in Godot 4.5 and 4.8 checked matching header and data cell dimensions, both pressed color states, all six status icons, hover clearing, click targets and restart messaging. A separate Godot 4.8 window input run dispatched mouse events to all 16 cells and four missing rows, replacing the desktop folder launcher with a recorder. The cached Linux build resolved all four real directories, produced 56 live compiler updates, and passed the addon-free game test. Windows Explorer and a native Windows screenshot were not tested.

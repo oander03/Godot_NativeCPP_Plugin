@@ -25,25 +25,61 @@ func _test_dialog() -> void:
 		elif first != window.size:
 			get_tree().quit(3)
 			return
+		if attempt == 0 and not _test_rows():
+			get_tree().quit(19)
+			return
 		var scroll := output.get_parent().get_parent() as ScrollContainer
 		for expanded in [true, false]:
+			_set_busy(attempt == 1)
+			set_process(false)
 			custom_bin.get_parent().visible = expanded
 			for i in range(5):
 				await get_tree().process_frame
 			print("LAYOUT ", expanded, " ", scroll.size, " ", output.get_parent().size, " terminal ", output.size)
+			var gap := 2 * roundi(4 * EditorInterface.get_editor_scale())
+			var bottom := 0.0
+			for control in output.get_parent().get_children():
+				if control.visible:
+					var rect := (control as Control).get_global_rect()
+					if rect.position.y - bottom != gap or rect.position.x != gap:
+						get_tree().quit(12)
+						return
+					bottom = rect.end.y
+			var close := window.get_ok_button().get_global_rect()
+			var last := cancel if cancel.visible else start
+			if window.size.x - last.get_global_rect().end.x != gap or window.size.y - close.end.y != gap:
+				get_tree().quit(16)
+				return
+			if cancel.visible and cancel.get_global_rect().position.x - start.get_global_rect().end.x != gap:
+				get_tree().quit(15)
+				return
+			if close.position.y - bottom != gap or start.get_global_rect().position.x - close.end.x != gap:
+				get_tree().quit(13)
+				return
+			var right := 0.0
+			for button in offline.get_parent().get_children():
+				var rect := (button as Button).get_global_rect()
+				if rect.position.x - right != gap:
+					get_tree().quit(14)
+					return
+				right = rect.end.x
+			if output.get_parent().size.y > scroll.size.y or dependencies.get_item_area_rect(rows.scons).end.y > dependencies.size.y:
+				get_tree().quit(9)
+				return
 			if scroll.get_v_scroll_bar().visible or window.size != first or output.size.y < 50:
 				get_tree().quit(5)
 				return
+		_set_busy(false)
 		window.hide()
 		await get_tree().process_frame
 	_state("sdk", "Unverified", "Missing")
 	_state("compiler", "Unverified", "Failed")
 	_state("python", "Verified", "System")
-	if rows.sdk[1].text != "Not Downloaded" or rows.compiler[1].text != "Unverified" or rows.python[1].text != "Downloaded":
+	if rows.sdk.get_text(1) != "Not Downloaded" or rows.compiler.get_text(1) != "Unverified" or rows.python.get_text(1) != "Downloaded":
 		get_tree().quit(6)
 		return
 	print("FOOTER ", start.position, " ", start.size, " ", start.get_parent().size)
-	if rows.sdk.size() != 4 or not offline.toggle_mode or start.get_parent().size.x - start.position.x - start.size.x > 16:
+	if rows.size() != 4 or dependencies.columns != 4 or not offline.toggle_mode:
 		get_tree().quit(7)
 		return
 	job = cache.path_join("test-no-job")
@@ -51,5 +87,71 @@ func _test_dialog() -> void:
 	if output.text.contains(status.text):
 		get_tree().quit(8)
 		return
+	if title_icon.texture == null or log_icon.texture == null or heading.get_theme_font_size("font_size") <= summary.get_theme_font_size("font_size"):
+		get_tree().quit(17)
+		return
+	var frame := dependencies.get_theme_stylebox("panel") as StyleBoxFlat
+	if not frame or frame.corner_radius_top_left <= 0 or frame.corner_radius_bottom_right <= 0:
+		get_tree().quit(18)
+		return
+	var icon_size := EditorInterface.get_editor_theme().get_icon("Tools", "EditorIcons").get_size()
+	if offline.icon == null or offline.icon.get_size() != icon_size:
+		get_tree().quit(10)
+		return
+	for item in rows.values():
+		if item.get_icon(0) == null or item.get_icon(0).get_size() != icon_size or item.get_icon(1) == null:
+			get_tree().quit(11)
+			return
 	print("DIALOG_OK")
 	get_tree().quit()
+
+func _test_rows() -> bool:
+	var accent := EditorInterface.get_editor_theme().get_color("accent_color", "Editor")
+	for button in [offline, toggle]:
+		for state in ["pressed", "hover_pressed"]:
+			if button.get_theme_color("font_" + state + "_color") != accent or button.get_theme_color("icon_" + state + "_color") != accent:
+				return false
+	var reveals := []
+	reveal_folder = func(path, open_folder):
+		if open_folder:
+			reveals.append(path)
+		return OK
+	var folder := ProjectSettings.globalize_path(BASE).trim_suffix("/")
+	var motion := InputEventMouseMotion.new()
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	for key in rows:
+		var item: TreeItem = rows[key]
+		folders[key] = folder
+		_state(key, "Verified", "System")
+		for col in range(4):
+			var cell := dependencies.get_item_area_rect(item, col)
+			var title := dependencies.get_item_area_rect(table_header, col)
+			if cell.size != title.size or cell.position.x != title.position.x or item.is_selectable(col):
+				return false
+			motion.position = cell.get_center()
+			dependencies.gui_input.emit(motion)
+			if hovered != item or not is_equal_approx(item.get_custom_bg_color(col).a, 0.18):
+				return false
+			click.position = motion.position
+			dependencies.gui_input.emit(click)
+			if reveals.pop_back() != folder or dependencies.get_selected() != null:
+				return false
+		_state(key, "Unverified", "Missing")
+		dependencies.gui_input.emit(click)
+		if not reveals.is_empty():
+			return false
+	dependencies.mouse_exited.emit()
+	if hovered != null or rows.scons.get_custom_bg_color(0).a != 0:
+		return false
+	_state("sdk", "Verified", "From cache")
+	if downloaded_this_run or _load_notice(true) != "Build verified." or _load_notice(false).begins_with("Reopen"):
+		return false
+	_state("sdk", "Downloaded", "Downloaded 12:00:00")
+	if not _load_notice(true).begins_with("Restart") or not _load_notice(false).begins_with("Reopen"):
+		return false
+	downloaded_this_run = false
+	_inventory(true)
+	print("ROWS_OK")
+	return status_icons.size() == 6

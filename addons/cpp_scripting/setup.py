@@ -139,11 +139,14 @@ class Job:
         self.offset += end
         self.sequence += 1
 
-    def event(self, state, detail=""):
+    def event(self, state, detail="", folder=None):
         if not self.active:
             return
         seconds = time.monotonic() - self.started
-        payload = json.dumps([self.active, state, seconds, detail]).encode("utf-8")
+        fields = [self.active, state, seconds, detail]
+        if folder is not None:
+            fields.append(str(folder))
+        payload = json.dumps(fields).encode("utf-8")
         try:
             publish_file(self.opt.job / f"step-{self.step_number}.json", payload)
             self.step_number += 1
@@ -158,8 +161,8 @@ class Job:
         self.origin = "Installed"
         self.event("Checking")
 
-    def verified(self):
-        self.event("Verified", self.origin)
+    def verified(self, folder=None):
+        self.event("Verified", self.origin, folder)
         self.active = None
 
     def check(self):
@@ -312,6 +315,8 @@ class Job:
             exe = shutil.which("g++", path=self.env["PATH"])
             self.run([exe, "-std=c++17", "check.cpp", "-o", "check.exe"], p, 45)
 
+        return Path(exe).parent
+
     def build(self, root):
         self.check()
         sdk = root / "godot-cpp"
@@ -320,12 +325,12 @@ class Job:
         lock = json.loads((TEMPLATE / "dependencies.json").read_text("utf-8"))
         if digest(sdk / "gdextension/extension_api.json") != lock["godot_cpp"]["api_sha256"]:
             raise ValueError("API mismatch. Use the godot-cpp commit in dependencies.json.")
-        self.verified()
+        self.verified(sdk)
         self.say("Bindings   godot-cpp 4.5 stable  •  x86_64  •  single precision")
         scons = self.opt.cache / PACKAGES["scons"]["folder"]
         self.begin("scons")
         self.install("scons", scons, ["SCons/__main__.py", "SCons/Script/__init__.py"])
-        self.verified()
+        self.verified(scons)
         (self.opt.job / "building").touch()
         self.say("Building template_debug with SCons 4.9.1. First builds take longer.")
         safe_dir(root / ".staging")
@@ -387,12 +392,11 @@ class Job:
                     raise ValueError(f"Refusing linked folder: {path}")
             self.say("Existing starter found. Keeping all source files.")
         safe_dir(self.opt.cache)
-        self.event("Verified", "Installed")
+        self.event("Verified", "Installed", Path(sys.executable).parent)
         self.active = None
         self.say(f"Python     {sys.version.split()[0]}  •  {sys.executable}")
         self.begin("compiler")
-        self.compiler()
-        self.verified()
+        self.verified(self.compiler())
         if root.exists():
             self.build(root)
         else:
