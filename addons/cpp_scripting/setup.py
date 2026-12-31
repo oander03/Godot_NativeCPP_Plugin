@@ -37,6 +37,18 @@ def digest(path):
     return h.hexdigest()
 
 
+def remove_old_stage(root):
+    # Older builds kept a duplicate. Never remove a different library or unknown files.
+    stage = root / ".staging"
+    old, installed = stage / LIB, root / "bin" / LIB
+    if not stage.is_dir() or stage.is_symlink() or (hasattr(stage, "is_junction") and stage.is_junction()):
+        return
+    with contextlib.suppress(OSError):
+        if old.is_file() and not old.is_symlink() and installed.is_file() and digest(old) == digest(installed):
+            old.unlink()
+        stage.rmdir()
+
+
 def safe_dir(path):
     if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
         raise ValueError(f"Refusing linked directory: {path}")
@@ -354,6 +366,12 @@ class Job:
                     f'env.Append(CPPDEFINES=["CPP_SETUP_TOOL_{self.compiler_id}"])\n'
                     'Export("env")\n')
             source = source.replace("env = " + original, init + "env = " + original)
+        if hasattr(self, "signatures"):
+            # Keep the reusable signature database outside the source tree.
+            source = "SConsignFile(" + ascii(self.signatures.as_posix()) + ")\n" + source
+            if 'source=Glob("src/*.cpp"),' in source and 'output = os.environ.get("NATIVE_GAME_OUTPUT", "bin")' in source:
+                source = source.replace('source=Glob("src/*.cpp"),',
+                    'source=[env.SharedObject(target=output + "/" + f.name + env["SHOBJSUFFIX"], source=f) for f in Glob("src/*.cpp")],')
         with tempfile.NamedTemporaryFile(dir=root, prefix=".cpp-build-", suffix=".tmp",
                                          delete=False, mode="w", encoding="utf-8") as stream:
             script = Path(stream.name)
@@ -491,21 +509,28 @@ class Job:
         sdk = self.prepare_sdk(root)
         scons = self.prepare_scons()
         (self.opt.job / "building").touch()
-        self.say(f"Building template_debug with {PACKAGES['scons']['label']}. First builds take longer.")
-        safe_dir(root / ".staging")
+        self.say(f"Building template_debug with {PACKAGES['scons']['label']}.")
+        cache = self.opt.cache / "build"
+        safe_dir(cache)
+        project_id = hashlib.sha256(os.fsencode(self.opt.project.resolve())).hexdigest()[:20]
+        self.signatures = cache / (project_id + ".dblite")
+        with tempfile.TemporaryDirectory(prefix=".cpp-", dir=root) as temp:
+            self.compile_and_verify(root, sdk, scons, Path(temp))
+
+    def compile_and_verify(self, root, sdk, scons, stage):
         safe_dir(root / "bin")
-        self.env["NATIVE_GAME_OUTPUT"] = ".staging"
+        self.env["NATIVE_GAME_OUTPUT"] = stage.name
         # Embedded Python ignores PYTHONPATH. Pass the unmodified wheel directory as data.
         script = ("import runpy,sys;sys.path.insert(0,sys.argv.pop(1));"
                   "runpy.run_module('SCons',run_name='__main__',alter_sys=True)")
         with self.build_script(root, sdk) as extra:
-            self.run([sys.executable, "-I", "-X", "utf8", "-u", "-c", script, str(scons), *extra,
+            self.run([sys.executable, "-I", "-B", "-X", "utf8", "-u", "-c", script, str(scons), *extra,
                   "-j" + str(min(6, max(1, (os.cpu_count() or 2) - 1))),
                   f"platform={HOST}", "target=template_debug"], root)
-        binary = root / ".staging" / LIB
+        binary = stage / LIB
         if not binary.is_file() or binary.is_symlink():
             raise RuntimeError("No staged library. Check the output location in SConstruct.")
-        self.say("Checking registration and greet() in a separate Godot process…")
+        self.say("Verifying the extension…")
         with tempfile.TemporaryDirectory(dir=self.opt.job) as temp:
             probe = Path(temp)
             ext = probe / "native_game"
@@ -522,11 +547,12 @@ class Job:
             output.seek(probe_offset)
             if not any(line.startswith(b"CPP_SETUP_OK ") for line in output):
                 raise RuntimeError("Godot never confirmed the native node.")
-        with tempfile.TemporaryDirectory(dir=root / ".staging") as temp:
+        with tempfile.TemporaryDirectory(dir=stage) as temp:
             candidate = Path(temp) / LIB
             shutil.copyfile(binary, candidate)
             self.check()
             try:
+                remove_old_stage(root)
                 candidate.replace(root / "bin" / LIB)
             except PermissionError as e:
                 raise PermissionError("Library in use. Stop the game and close other editors, then retry.") from e
@@ -585,7 +611,6 @@ class Job:
                 path = root / name
                 if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
                     raise ValueError(f"Refusing linked folder: {path}")
-            self.say("Existing starter found. Keeping all source files.")
         safe_dir(self.opt.cache)
         self.begin("compiler")
         self.verified(self.compiler())

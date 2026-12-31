@@ -1,4 +1,4 @@
-# C++ Scripting v0.1.9.2
+# C++ Scripting v0.1.9.3
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
@@ -7,8 +7,7 @@ A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The 
 1. Extract the ZIP beside project.godot. Confirm the path is **addons/cpp_scripting/plugin.cfg**. Keep the complete folder, including hidden files.
 2. Use an official single-precision Godot 4.5 or newer 4.x editor on Windows or Linux x86_64. Open **Project → Project Settings → Plugins** and enable **C++ Scripting**.
 3. Open **Project → Tools → Set Up C++…** in a trusted project. Use each dependency’s action to install, update or repair it. Once all four selected dependencies are ready, click **Build** in the toolbar. This creates or rebuilds the starter and verifies the extension in a separate Godot process. During a build or installation, the same button becomes **Cancel**. Reopen the installer to monitor a running build.
-4. When the dialog says **Ready**, create a scene with a Node root, add **CppHello** as a child, and press **F6**. Save the scene if prompted. Look for **Hello from C++!** in Output. If prompted to reopen, restart the editor first.
-5. Edit native_game/src/cpp_hello.cpp. Stop the game and choose **Build** in the installer again. If the editor still uses the previous native library, restart Godot.
+4. Edit native_game/src/cpp_hello.cpp. Stop the game and choose **Build** in the installer again. If the editor still uses the previous native library, restart Godot.
 
 The first build compiles the bindings. Later builds reuse object files. The tool does not change your current scene. Attaching C++ to an existing node and generating classes are later milestones.
 
@@ -42,7 +41,7 @@ External godot-cpp builds write generated bindings and object files into the sel
 
 ## Build ownership and recovery
 
-A fresh setup prepares a temporary project inside the project root. It publishes native_game only after the compiled node passes a separate Godot load and method-call test. The editor then discovers game.gdextension through its own scan. Rebuilding an existing starter compiles into .staging and replaces the debug library after verification. Stop running games before building. Avoid concurrent builds in the same project. Cancelling during a download may take until the current network read finishes.
+A fresh setup prepares a temporary project inside the project root. It publishes native_game only after the compiled node passes a separate Godot load and method-call test. The editor then discovers game.gdextension through its own scan. Builds use a temporary directory for game objects and the candidate library. Only a verified library replaces the installed one. The installer keeps SDK build products, SCons signatures, offline packages and build logs for reuse or troubleshooting. Stop running games before building. Avoid concurrent builds in the same project. Cancelling during a download may take until the current network read finishes.
 
 The README in native_game explains the standard command-line build and how to extend the trimmed binding profile. Disable the plugin before deleting addons/cpp_scripting. Keep native_game and rebuild if needed. An unrelated native_game folder or modified descriptor is left for a manual build. A changed entry point, removed CppHello or missing greet() also calls for a manual build.
 

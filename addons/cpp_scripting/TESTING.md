@@ -1,3 +1,7 @@
+# v0.1.9.3 implementation notes
+
+Godot 4.8 on Linux passed the dialog test and offline editor build with a standalone game launch. The smoke test checks for leftover game objects, staging folders and signature files. All 31 worker tests passed, including preservation of unrelated files during legacy staging cleanup.
+
 # v0.1.9.2 implementation notes
 
 Godot 4.8 on Linux reproduced the missing godot-cpp path on 0.1.9.1. The regression test switches releases and checks the restored folder and Build availability. The offline toolbar build, game launch without the addon, dialog checks and 30 Python tests passed. A separate check opened the popup and cancelled both an initial probe and an active compilation. Godot logged a debugger detach message on shutdown after the cancellation checks passed. Native Windows appearance remains untested.

@@ -138,7 +138,7 @@ func _process(delta: float) -> void:
 				get_tree().quit(7)
 				return
 			plugin.window.hide()
-			if not ClassDB.class_exists(&"CppHello") or not plugin.status.text.begins_with("Ready."):
+			if not ClassDB.class_exists(&"CppHello") or plugin.status.text != "Build verified.":
 				get_tree().quit(2)
 				return
 			phase = 2

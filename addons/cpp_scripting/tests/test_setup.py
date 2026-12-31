@@ -298,6 +298,22 @@ print('finished', flush=True)
                 self.job.chosen_install("sdk", self.root / "deleted", ["SConstruct"])
             fetch.assert_not_called()
 
+    def test_old_stage_only_removes_duplicate(self):
+        old = self.root / ".staging" / installer.LIB
+        installed = self.root / "bin" / installer.LIB
+        old.parent.mkdir()
+        installed.parent.mkdir()
+        installed.write_bytes(b"installed")
+        old.write_bytes(b"other")
+        installer.remove_old_stage(self.root)
+        self.assertTrue(old.exists())
+        keep = old.parent / "mine"
+        keep.write_bytes(b"keep")
+        old.write_bytes(installed.read_bytes())
+        installer.remove_old_stage(self.root)
+        self.assertFalse(old.exists())
+        self.assertEqual(keep.read_bytes(), b"keep")
+
     def test_external_sdk_preserves_build_script(self):
         file = self.stage / "SConstruct"
         original = (installer.TEMPLATE / "SConstruct").read_bytes()

@@ -45,6 +45,10 @@ def main():
             base.mkdir()
             env["CPP_TEST_TOOLS"] = str(base)
         run(engine, project, ["--editor"], "EDITOR_TEST_OK", env)
+        native = project / "native_game"
+        assert not list(native.glob(".cpp-*")) and not (native / ".staging").exists()
+        assert not list(native.glob(".sconsign*"))
+        assert not list((native / "src").glob("*.o*"))
         shutil.rmtree(project / "addons")
         settings.write_text("config_version=5\n")
         shutil.copyfile(HERE / "game_check.gd", project / "game_check.gd")

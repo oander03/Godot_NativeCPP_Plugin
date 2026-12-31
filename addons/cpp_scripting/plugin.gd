@@ -232,7 +232,7 @@ func _select_version(key: String, id: String) -> void:
 	# An old path or pending installation never authorizes a different download.
 	_set_choice(key, "", false)
 	if id != "auto":
-		status.text = "%s selected for the next build." % packages[key].label
+		status.text = "%s selected." % packages[key].label
 
 
 func _sdk_path() -> String:
@@ -435,6 +435,8 @@ func _audit(key := "") -> void:
 			_state(key, "Verified" if ok else "Unverified", "Installed" if ok else "Failed", seconds)
 			if not ok:
 				_append_terminal("\n%s failed its check. See %s\n" % [DEPS[key], directory])
+			if ok:
+				_clean_messages(directory, true)
 			audits.erase(key)
 			_refresh_build()
 			return
@@ -1566,7 +1568,7 @@ func _apply_spacing(layout: VBoxContainer) -> void:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup  ·  0.1.9.2"
+	window.title = "C++ Setup  ·  0.1.9.3"
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().accessibility_description = "Close this window without stopping the build."
 	window.exclusive = false
@@ -1709,9 +1711,7 @@ func _open() -> void:
 		_inventory(true)
 		_audit()
 		if output.text.is_empty():
-			status.text = "Build is available once all dependencies are ready."
-			if GDExtensionManager.is_extension_loaded(EXT) and ClassDB.can_instantiate(&"CppHello"):
-				status.text = "CppHello is ready."
+			status.text = ""
 			output.text = "Project    %s\nCache     %s" % [ProjectSettings.globalize_path("res://native_game"), cache]
 	var available := EditorInterface.get_base_control().get_viewport_rect().size
 	var preferred := Vector2(880, 700) * EditorInterface.get_editor_scale()
@@ -2110,8 +2110,8 @@ func _register() -> void:
 
 func _load_notice(loaded: bool) -> String:
 	if downloaded_this_run:
-		return "Restart Godot to load the new build." if loaded else "Reopen the project to load CppHello."
-	return "Build verified." if loaded else "Build verified. CppHello hasn’t loaded yet."
+		return "Restart Godot to load the new build." if loaded else "Reopen the project to load the extension."
+	return "Build verified." if loaded else "Extension not loaded yet."
 
 
 func _poll_registration() -> void:
@@ -2128,7 +2128,7 @@ func _poll_registration() -> void:
 	if was_loaded:
 		_finish(_load_notice(true))
 	elif GDExtensionManager.is_extension_loaded(EXT) and ClassDB.class_exists(&"CppHello") and ClassDB.can_instantiate(&"CppHello"):
-		_finish("Ready. Add CppHello to your scene and run it.")
+		_finish("Build verified.")
 	elif elapsed > 5.0:
 		_finish(_load_notice(false))
 
@@ -2152,12 +2152,27 @@ func _cancel() -> void:
 			status.text = "Unable to write cancellation request in " + job
 
 
+# Only consume messages from this run, never sweep the shared jobs directory.
+func _clean_messages(directory: String, inspection := false) -> void:
+	for name in DirAccess.get_files_at(directory):
+		var transient := name in ["building", "python.name", "compiler.name", "result"]
+		transient = transient or (name.begins_with("step-") and name.ends_with(".json"))
+		transient = transient or (name.begins_with("python-") and name.ends_with(".ok"))
+		transient = transient or (name.begins_with("terminal-") and name.ends_with(".txt"))
+		if transient or (inspection and name in ["output.log", "worker.log"]):
+			DirAccess.remove_absolute(directory.path_join(name))
+	if inspection:
+		DirAccess.remove_absolute(directory)
+
+
 func _finish(message: String) -> void:
 	_steps()
 	if active != "":
 		_state(active, "Unverified", "Cancelled" if stopping else "Failed", (Time.get_ticks_msec() - started) / 1000.0)
 		active = ""
 	_read_terminal()
+	if job != "" and FileAccess.file_exists(job.path_join("result")) and FileAccess.get_file_as_string(job.path_join("result")) == "ok":
+		_clean_messages(job)
 	if stopping and only == "":
 		# A cancelled probe does not invalidate a previously usable toolchain.
 		_inventory(true)
