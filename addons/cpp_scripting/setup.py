@@ -60,7 +60,7 @@ def extract(archive, target, check, sdk_root=None):
     with retry_busy(lambda: zipfile.ZipFile(archive)) as z:
         entries = z.infolist()
         size = sum(i.file_size for i in entries)
-        if size > 1024 * MIB or len(entries) > 30000:
+        if size > 2048 * MIB or len(entries) > 60000:
             raise ValueError("Archive exceeds package limits.")
         if shutil.disk_usage(target).free < size + 32 * MIB:
             raise OSError(f"Insufficient space to unpack {archive.name}.")
@@ -194,9 +194,16 @@ class Job:
         path = self.opt.cache / filename
         if path.is_symlink():
             raise ValueError(f"Refusing linked package: {path}")
+        commit = package.get("commit") if name == "sdk" else None
+        stamp = path.with_suffix(".zip.sha256")
+        expected = package["sha256"]
+        if commit:
+            if not re.fullmatch("[0-9a-f]{40}", commit) or url != "https://codeload.github.com/godotengine/godot-cpp/zip/" + commit:
+                raise ValueError("Unexpected SDK source")
+            expected = stamp.read_text("ascii").strip() if stamp.is_file() else ""
         if path.exists():
             self.say(f"Verifying {filename}")
-            if retry_busy(lambda: digest(path)) == package["sha256"]:
+            if retry_busy(lambda: digest(path)) == expected:
                 self.origin = "From cache"
                 return path
             if self.opt.offline:
@@ -219,14 +226,25 @@ class Job:
                 while block := response.read(256 * 1024):
                     self.check()
                     total += len(block)
-                    if total > 240 * MIB:
+                    if total > (420 if name == "compiler" else 240) * MIB:
                         raise ValueError("Download exceeds package size limit.")
                     out.write(block)
                     if total % (8 * MIB) == 0:
                         self.say(f"  {total // MIB} MiB downloaded")
                 if length and length != total:
                     raise OSError("Incomplete download. Retry setup.")
-            if digest(temp_file) != package["sha256"]:
+            actual = digest(temp_file)
+            if commit:
+                with zipfile.ZipFile(temp_file) as archive:
+                    if archive.comment != commit.encode("ascii"):
+                        raise ValueError("Unexpected SDK commit")
+                    api = archive.read(package["folder"] + "/gdextension/extension_api.json")
+                    if hashlib.sha256(api).hexdigest() != package["api_sha256"]:
+                        raise ValueError("Unexpected SDK API")
+                if not expected:
+                    publish_file(stamp, actual.encode("ascii"))
+                    expected = actual
+            if actual != expected:
                 raise ValueError(f"Checksum mismatch for {filename}. Download discarded.")
             self.check()
             retry_busy(lambda: temp_file.replace(path))
@@ -641,6 +659,12 @@ def main():
     mode.add_argument("--inspect", action="store_true")
     parser.add_argument("--offline", action="store_true")
     versions = json.loads((HERE / "versions.json").read_text("utf-8"))
+    known, _ = parser.parse_known_args()
+    catalog = known.job / "catalog.json"
+    if catalog.is_file():
+        for key, additions in json.loads(catalog.read_text("utf-8")).items():
+            for version, package in additions.items():
+                versions[key].setdefault(version, package)
     for key, options in versions.items():
         parser.add_argument("--" + key + "-version", choices=options)
     opt = parser.parse_args()

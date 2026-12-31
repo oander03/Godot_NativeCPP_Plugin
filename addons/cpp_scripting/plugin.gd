@@ -90,10 +90,55 @@ var dependencies: Tree
 
 var defaults: Dictionary
 var versions: Dictionary
+var latest := {}
+var releases := {}
+var fetching := {}
+var checked := {}
 var selected_versions := {}
 var version_buttons := {}
 var identities := {}
 var default_api: String
+
+
+func _package(key: String, id: String) -> Dictionary:
+	return defaults[key].merged(versions[key].get(id, {}), true)
+
+
+func _newest(key: String) -> String:
+	if key in ["compiler", "python"] and OS.get_name() != "Windows":
+		return "default"
+	var best := "default"
+	var number := ""
+	for id in versions[key]:
+		var label: String = _package(key, id).label
+		if key == "compiler" and not label.begins_with("GCC "):
+			continue
+		var v := label.get_slice(" ", 1)
+		if key == "sdk" and int(v.get_slice(".", 1)) > Engine.get_version_info().minor:
+			continue
+		if number.is_empty() or v.naturalnocasecmp_to(number) > 0:
+			number = v
+			best = id
+	return best
+
+
+func _write_catalog(directory: String) -> void:
+	if not releases.is_empty():
+		var file := FileAccess.open(directory.path_join("catalog.json"), FileAccess.WRITE)
+		if file:
+			file.store_string(JSON.stringify(releases))
+
+
+func _add_version(args: PackedStringArray, key: String, installing := false) -> void:
+	var id: String = selected_versions[key]
+	if id == "local":
+		return
+	if id == "auto":
+		if key in ["compiler", "python"] and (OS.get_name() != "Windows" or (not installing and not _automatic_path(key, folders.get(key, "")))):
+			return
+		id = latest[key]
+	if id != "default" or key in ["compiler", "python"]:
+		args.append_array(["--" + key + "-version", id])
 
 
 func _supported_host() -> bool:
@@ -117,6 +162,10 @@ func _load_versions() -> void:
 	default_api = api_hash
 	versions = JSON.parse_string(FileAccess.get_file_as_string(BASE + "versions.json"))
 	var settings := EditorInterface.get_editor_settings()
+	releases = settings.get_project_metadata(CACHE_KEY, "release_history", {}).duplicate(true)
+	for key in DEPS:
+		versions[key].merge(releases.get(key, {}))
+		latest[key] = _newest(key)
 	sdk_paths = settings.get_project_metadata(CACHE_KEY, "sdk_paths", {}).duplicate()
 	local_tools = settings.get_project_metadata(CACHE_KEY, "local_tools", {}).duplicate(true)
 	var saved: Dictionary = settings.get_project_metadata(CACHE_KEY, "versions", {})
@@ -129,7 +178,7 @@ func _load_versions() -> void:
 
 func _apply_version(key: String, id: String) -> void:
 	selected_versions[key] = id
-	packages[key] = defaults[key].merged(versions[key].get(id, {}), true)
+	packages[key] = _package(key, latest[key] if id == "auto" else id)
 	if key == "sdk":
 		api_hash = packages.sdk.get("api_sha256", default_api)
 	if version_buttons.has(key):
@@ -157,7 +206,7 @@ func _keep_local(key: String) -> void:
 	if exe == "" or not FileAccess.file_exists(exe):
 		return
 	var label := _dependency_name(key)
-	if label.ends_with("(auto)") or label == defaults[key].label:
+	if label.ends_with("(auto)") or label == _package(key, latest[key]).label:
 		return
 	local_tools[key] = [exe, label]
 	EditorInterface.get_editor_settings().set_project_metadata(CACHE_KEY, "local_tools", local_tools.duplicate(true))
@@ -193,12 +242,12 @@ func _populate_versions(key: String) -> void:
 	var automatic: bool = selected_versions[key] == "auto"
 	_keep_local(key)
 	var ids := _version_options(key)
-	var match_id := "default"
+	var match_id: String = latest[key]
 	if automatic:
 		var detected := _dependency_name(key)
-		if "local" in ids and _identity_file(key) == local_tools[key][0] and detected != defaults[key].label:
+		if not alternatives.has(key) and "local" in ids and _identity_file(key) == local_tools[key][0] and detected != _package(key, latest[key]).label:
 			match_id = "local"
-		elif "default" not in ids:
+		elif match_id not in ids:
 			match_id = "unknown"
 		ids.erase(match_id)
 		ids.insert(1, match_id)
@@ -315,7 +364,7 @@ func _action_state(key: String) -> void:
 		"Not Responding":
 			label = "Fix"
 		"Update Available":
-			var target: Dictionary = packages[key] if alternatives.has(key) else defaults[key]
+			var target: Dictionary = packages[key] if alternatives.has(key) else _package(key, latest[key])
 			label = "Update to " + str(target.label).get_slice(" ", 1)
 		"Checking", "Downloading", "Unpacking":
 			label = state + "…"
@@ -364,7 +413,7 @@ func _install_row(key: String) -> void:
 		status.text = "Download or fix Python first. It runs the installer."
 		return
 	if rows[key].get_metadata(1) == "Update Available" and not alternatives.has(key):
-		_select_version(key, "default")
+		_select_version(key, "auto")
 	if fix and pending.has(key) and DirAccess.dir_exists_absolute(choices[key]):
 		pending.erase(key)
 	if not pending.has(key):
@@ -417,9 +466,9 @@ func _audit(key := "") -> void:
 		"--job", directory, "--cache", cache, "--project", ProjectSettings.globalize_path("res://"), "--godot", OS.get_executable_path()])
 	if key != "python":
 		args.append_array(["--" + key, folders[key]])
-	if selected_versions[key] not in ["auto", "local"]:
-		args.append_array(["--" + key + "-version", selected_versions[key]])
+	_add_version(args, key)
 	var clock := Time.get_ticks_msec()
+	_write_catalog(directory)
 	var process := OS.create_process(executable, args)
 	_state(key, "Checking", "", 0.0)
 	while audits.get(key) == directory:
@@ -445,7 +494,7 @@ func _audit(key := "") -> void:
 
 
 func _other_install(key: String) -> String:
-	if selected_versions[key] not in ["default", "auto", "local"] or choices.has(key) or pending.has(key) or (key in ["python", "compiler"] and OS.get_name() != "Windows"):
+	if selected_versions[key] != "auto" or choices.has(key) or pending.has(key) or (key in ["python", "compiler"] and OS.get_name() != "Windows"):
 		return ""
 	for id in versions[key]:
 		var pkg: Dictionary = defaults[key].merged(versions[key][id], true)
@@ -725,11 +774,40 @@ func _destination(key: String) -> String:
 func _path_hint(key: String) -> String:
 	var path := _visible_path(key)
 	if not path.is_empty():
+		if not _folder(rows[key]).is_empty():
+			return "Double-click to open folder\n" + path
 		return path
 	var dest := _destination(key)
 	if dest.is_empty():
 		return "Search system PATH"
+	var folder := _folder(rows[key])
+	if folder != "":
+		return "Double-click to open " + ("folder" if folder == dest else "parent folder") + "\nDownload to " + dest
 	return "Download to " + dest
+
+
+func _automatic_path(key: String, path: String) -> bool:
+	if path.is_empty():
+		return true
+	if pending.has(key) or alternatives.has(key):
+		return false
+	var dest := _destination(key)
+	if dest.is_empty():
+		return false
+	if key == "compiler":
+		dest = dest.path_join("bin")
+	if key == "sdk":
+		# The first install can precede native_game. Both roots stay automatic.
+		var native := _sdk_path()
+		var early := ProjectSettings.globalize_path("res://.cpp-deps").path_join(native.get_file())
+		return _same_path(path, native) or _same_path(path, early)
+	return _same_path(path, dest)
+
+
+func _same_path(a: String, b: String) -> bool:
+	var left := a.replace("\\", "/").trim_prefix("//?/").simplify_path().trim_suffix("/")
+	var right := b.replace("\\", "/").trim_prefix("//?/").simplify_path().trim_suffix("/")
+	return left.nocasecmp_to(right) == 0 if OS.get_name() == "Windows" else left == right
 
 
 func _visible_path(key: String) -> String:
@@ -759,9 +837,13 @@ func _place_folder_buttons() -> void:
 			arrow.position = Vector2(slot.end.x - arrow.size.x, slot.position.y)
 		var cell := dependencies.get_item_area_rect(rows[key], 3)
 		var button: Button = folder_buttons[key]
-		var side := minf(cell.size.y, roundf(26 * EditorInterface.get_editor_scale()))
-		button.size = Vector2.ONE * side
-		button.position = (cell.position + Vector2(dependencies.get_theme_constant("inner_item_margin_left") + (button.icon.get_width() - side) / 2, (cell.size.y - side) / 2)).round()
+		var side := h
+		button.size = Vector2.ONE * action.size.y
+		var spacer := rows[key].get_icon(3) as PlaceholderTexture2D
+		if spacer and spacer.size.x != button.size.x:
+			spacer.size = Vector2(button.size.x, spacer.size.y)
+			_update_preview.call_deferred(key)
+		button.position = (cell.position + Vector2(roundf(4 * scale), (cell.size.y - side) / 2)).round()
 
 
 func _table_row(root: TreeItem) -> TreeItem:
@@ -773,9 +855,17 @@ func _table_row(root: TreeItem) -> TreeItem:
 
 
 func _folder(item: TreeItem) -> String:
-	if not item or item == table_header or item.get_metadata(1) not in ["Downloaded", "Update Available"]:
+	if not item or item == table_header:
 		return ""
 	var key: String = item.get_metadata(0)
+	if item.get_metadata(1) not in ["Downloaded", "Update Available"]:
+		if _visible_path(key).is_empty():
+			var dest := _destination(key)
+			if dest != "" and DirAccess.dir_exists_absolute(dest):
+				return dest
+			if dest != "" and DirAccess.dir_exists_absolute(dest.get_base_dir()):
+				return dest.get_base_dir()
+		return ""
 	var path: String = alternatives.get(key, folders.get(key, ""))
 	if key == "sdk" and not choices.has(key) and not alternatives.has(key):
 		# Fresh installs move out of a staging directory after the build.
@@ -925,9 +1015,7 @@ func _preview_rect(item: TreeItem) -> Rect2:
 	var font := dependencies.get_theme_font("font")
 	var pixels := dependencies.get_theme_font_size("font_size")
 	var width := cell.end.x - x - roundf(4 * scale)
-	if item.get_text(3) != "":
-		width = minf(width, font.get_string_size(item.get_text(3).strip_edges(), HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x + 3 * scale)
-	var height := font.get_height(pixels) + 4 * scale
+	var height := cell.size.y - 4 * scale
 	return Rect2(x, cell.get_center().y - height / 2, maxf(0, width), height)
 
 
@@ -991,18 +1079,17 @@ func _refresh_previews() -> void:
 func _update_preview(key: String) -> void:
 	var path := _visible_path(key)
 	var item: TreeItem = rows[key]
-	var prefix := "  Install → " if pending.has(key) else "  "
 	var font := dependencies.get_theme_font("font")
 	var pixels := dependencies.get_theme_font_size("font_size")
 	var scale := EditorInterface.get_editor_scale()
-	var width := minf(246 * scale, dependencies.get_item_area_rect(item, 3).size.x - 48 * scale)
-	if path.is_empty():
+	var width := minf(246 * scale, dependencies.get_item_area_rect(item, 3).size.x - folder_buttons[key].size.x - 15 * scale)
+	if _automatic_path(key, path):
 		# The automatic label and its destination are drawn with separate colors.
 		item.set_text(3, "")
 		dependencies.queue_redraw()
 		return
 	var preview := path
-	if width > 0 and font.get_string_size(prefix + preview, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x > width:
+	if width > 0 and font.get_string_size(preview, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x > width:
 		# Keep the drive or root visible and give the final folder more room.
 		var low := 0
 		var high := mini(64, path.length() - 1)
@@ -1010,13 +1097,13 @@ func _update_preview(key: String) -> void:
 			var count := ceili((low + high) * 0.5)
 			var head := ceili(count * 0.38)
 			var candidate := path.left(head) + "…" + path.right(count - head)
-			if font.get_string_size(prefix + candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x <= width:
+			if font.get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x <= width:
 				low = count
 			else:
 				high = count - 1
 		var first := ceili(low * 0.38)
 		preview = path.left(first) + "…" + path.right(low - first)
-	item.set_text(3, prefix + preview)
+	item.set_text(3, preview)
 
 
 func _state(key: String, value: String, detail: String, seconds := -1.0) -> void:
@@ -1026,7 +1113,13 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 	if value == "Verified":
 		display = "Downloaded"
 		alternatives.erase(key)
-		if selected_versions[key] not in ["default", "auto", "local"]:
+		if OS.get_name() == "Windows" and key in ["python", "compiler"] and selected_versions[key] == "auto" and not choices.has(key) and not _automatic_path(key, folders.get(key, "")):
+			var found := _dependency_name(key)
+			var wanted: String = packages[key].label
+			if found.begins_with("Clang ") or (found.get_slice(" ", 0) == wanted.get_slice(" ", 0) and found.get_slice(" ", 1).replace(".", "").is_valid_int() and found.get_slice(" ", 1).naturalnocasecmp_to(wanted.get_slice(" ", 1)) < 0):
+				alternatives[key] = folders[key]
+				display = "Update Available"
+		if selected_versions[key] not in [latest[key], "auto", "local"]:
 			display = "Update Available"
 	elif value == "Unverified":
 		var missing := detail == "Missing" or (pending.has(key) and detail != "Test failed" and not DirAccess.dir_exists_absolute(choices[key]))
@@ -1043,10 +1136,8 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 	_refresh_build()
 	item.set_text(2, "—" if seconds < 0 else ("<0.01 s" if seconds < 0.005 else "%.2f s" % seconds))
 	_update_preview(key)
-	if pending.has(key):
-		item.set_custom_color(3, dependencies.get_theme_color("warning_color", "Editor"))
-	else:
-		item.clear_custom_color(3)
+	item.set_custom_color(3, Color.TRANSPARENT)
+	dependencies.queue_redraw()
 	if hovered == item:
 		var path := _folder(item)
 		if row_tip.visible:
@@ -1157,7 +1248,7 @@ func _inventory(reset := false, only := "") -> void:
 				var custom := _clean_path(custom_bin)
 				var bins: Array = paths.duplicate() if selected_versions.compiler == "auto" else []
 				if win:
-					bins.append(cached.path_join("bin"))
+					bins.push_front(cached.path_join("bin"))
 				if custom != "":
 					bins.clear()
 					bins.append(custom)
@@ -1300,24 +1391,28 @@ func _row_divider(item: TreeItem) -> Rect2:
 	return Rect2(inset, row.end.y - 1, dependencies.size.x - 2 * inset, 1)
 
 
-func _draw_automatic(key: String, font: Font, pixels: int, ink: Color) -> void:
+func _draw_path(key: String, font: Font, pixels: int, ink: Color) -> void:
 	var rect := _preview_rect(rows[key])
 	var base := roundf(rect.get_center().y + (font.get_ascent(pixels) - font.get_descent(pixels)) / 2)
 	var dest := _destination(key)
+	if key == "sdk" and folders.get(key, "") != "":
+		dest = _clean_path(folders[key]).trim_suffix("/")
 	var hint := "System PATH"
 	if not dest.is_empty():
 		var folder := dest.get_base_dir().get_file() if key == "sdk" else "Cache"
 		hint = folder.path_join(dest.get_file())
-	var label_width := font.get_string_size("Automatic", HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
+	var label := "Automatic"
+	var preview: String = rows[key].get_text(3)
+	if not preview.is_empty():
+		hint = preview
+		label = "Install to" if pending.has(key) else ("Custom" if choices.has(key) else "Detected")
 	var accent := Color("72b7ff") if ink.get_luminance() > 0.45 else Color("1764af")
-	dependencies.draw_string(font, Vector2(rect.position.x, base), "Automatic", HORIZONTAL_ALIGNMENT_LEFT, rect.size.x, pixels, accent)
-	var left := label_width + 6 * EditorInterface.get_editor_scale()
-	var remaining := rect.size.x - left
-	if remaining <= 0:
+	var line := font.get_height(pixels)
+	if rect.size.x <= 0:
 		return
-	if font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x > remaining:
-		hint = "Project folder" if key == "sdk" else ("Tool cache" if dest != "" else "PATH")
-	dependencies.draw_string(font, Vector2(rect.position.x + left, base), hint, HORIZONTAL_ALIGNMENT_LEFT, remaining, pixels, Color(ink, 0.82))
+	base -= roundf(line / 2)
+	dependencies.draw_string(font, Vector2(rect.position.x, base), label, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x, pixels, accent)
+	dependencies.draw_string(font, Vector2(rect.position.x, base + line), hint, HORIZONTAL_ALIGNMENT_LEFT, rect.size.x, pixels, Color(ink, 0.82))
 
 
 func _draw_table() -> void:
@@ -1334,8 +1429,7 @@ func _draw_table() -> void:
 	var size := dependencies.get_theme_font_size("font_size")
 	var ink := dependencies.get_theme_color("font_color")
 	for key in rows:
-		if rows[key].get_text(3).is_empty():
-			_draw_automatic(key, font, size, ink)
+		_draw_path(key, font, size, ink)
 	for col in range(4):
 		var rect := _cell_rect(table_header, col)
 		dependencies.draw_style_box(header_box, rect)
@@ -1453,6 +1547,7 @@ func _style_row_tip(theme: Theme, accent: Color, dark: bool) -> void:
 		var popup: PopupMenu = selector.get_popup()
 		var frame := panel.duplicate() as StyleBoxFlat
 		frame.shadow_size = 0
+		popup.transparent = true
 		popup.transparent_bg = true
 		popup.add_theme_stylebox_override("panel", frame)
 		var popup_theme := Theme.new()
@@ -1478,6 +1573,12 @@ func _refresh_theme() -> void:
 	var dark := theme.get_color("font_color", "Editor").get_luminance() > 0.45
 	var accent := theme.get_color("accent_color", "Editor")
 	var main_size := theme.get_font_size("main_size", "EditorFonts")
+	var band := heading.get_parent().get_parent() as PanelContainer
+	var backdrop := StyleBoxFlat.new()
+	backdrop.bg_color = theme.get_color("base_color", "Editor").darkened(0.42 if dark else 0.12)
+	backdrop.set_content_margin_all(roundf(9 * EditorInterface.get_editor_scale()))
+	backdrop.set_corner_radius_all(roundi(4 * EditorInterface.get_editor_scale()))
+	band.add_theme_stylebox_override("panel", backdrop)
 	heading.add_theme_font_size_override("font_size", roundi(main_size * 1.43))
 	summary.add_theme_font_size_override("font_size", roundi(main_size * 0.86))
 	summary.add_theme_color_override("font_color", Color(theme.get_color("font_color", "Editor"), 0.58))
@@ -1510,7 +1611,7 @@ func _refresh_theme() -> void:
 		var font_size := button.get_theme_font_size("font_size")
 		var reserve := icon.texture.get_width() + content.get_theme_constant("separation")
 		var available := floorf((window.size.x - 4 * roundf(5 * scale) - 3 * offline.get_parent().get_theme_constant("separation")) / 4) - reserve - 2 * content.offset_left
-		while font_size > roundi(11 * scale) and font.get_string_size("Open Cache", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > available:
+		while font_size > roundi(11 * scale) and font.get_string_size("Open Project", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > available:
 			font_size -= 1
 		caption.add_theme_font_size_override("font_size", font_size)
 		minimum.x = reserve + ceilf(font.get_string_size(caption.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x)
@@ -1523,12 +1624,11 @@ func _refresh_theme() -> void:
 		tool_icons[key].size = Vector2.ONE * size
 		var folder_icon := theme.get_icon("Folder", "EditorIcons")
 		folder_buttons[key].icon = folder_icon
+		folder_buttons[key].add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 		for state in ["normal", "hover", "pressed", "disabled", "hover_pressed"]:
 			var tile := StyleBoxFlat.new()
 			tile.set_corner_radius_all(roundi(4 * EditorInterface.get_editor_scale()))
-			tile.set_border_width_all(1)
 			var ink := Color.WHITE if dark else Color.BLACK
-			tile.border_color = Color(ink, 0.16)
 			tile.bg_color = Color(ink, 0.12)
 			if state == "hover":
 				tile.bg_color = Color(ink, 0.22)
@@ -1537,7 +1637,9 @@ func _refresh_theme() -> void:
 			elif state == "disabled":
 				tile.bg_color = Color(ink, 0.04)
 			folder_buttons[key].add_theme_stylebox_override(state, tile)
-		item.set_icon(3, folder_icon)
+		var spacer := PlaceholderTexture2D.new()
+		spacer.size = Vector2(roundf(offline.get_theme_stylebox("normal").get_minimum_size().y + offline.get_theme_font("font").get_height(offline.get_theme_font_size("font_size"))), folder_icon.get_height())
+		item.set_icon(3, spacer)
 		item.set_icon_modulate(3, Color.TRANSPARENT)
 		if item.get_metadata(1) != "":
 			_style_status(item)
@@ -1558,7 +1660,7 @@ func _apply_spacing(layout: VBoxContainer) -> void:
 		panel.set_content_margin(side, gap)
 	window.add_theme_stylebox_override("panel", panel)
 	window.add_theme_constant_override("buttons_separation", gap)
-	layout.add_theme_constant_override("separation", gap)
+	layout.add_theme_constant_override("separation", roundi((16 if subtitle.visible else 10) * EditorInterface.get_editor_scale()))
 	separator.add_theme_constant_override("separation", 1)
 	# Avoid adding the theme's internal label margins to the gap.
 	var empty := StyleBoxEmpty.new()
@@ -1568,7 +1670,14 @@ func _apply_spacing(layout: VBoxContainer) -> void:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup  ·  0.1.9.3"
+	# Composite popup corners over the dialog even on opaque native windows.
+	window.gui_embed_subwindows = true
+	for part in ["embedded_border", "embedded_unfocused_border"]:
+		var frame := EditorInterface.get_editor_theme().get_stylebox(part, "Window").duplicate() as StyleBoxFlat
+		if frame:
+			frame.border_color = EditorInterface.get_editor_theme().get_color("base_color", "Editor").darkened(0.42)
+			window.add_theme_stylebox_override(part, frame)
+	window.title = "C++ Setup  ·  0.1.9.4"
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().accessibility_description = "Close this window without stopping the build."
 	window.exclusive = false
@@ -1583,8 +1692,10 @@ func _create_window() -> void:
 	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.add_child(layout)
+	var band := PanelContainer.new()
+	layout.add_child(band)
 	var header := HBoxContainer.new()
-	layout.add_child(header)
+	band.add_child(header)
 	title_icon = _section_icon(header)
 	heading = Label.new()
 	heading.text = "Dependency Installer"
@@ -1599,6 +1710,7 @@ func _create_window() -> void:
 	layout.add_child(row)
 	offline = Button.new()
 	offline.toggle_mode = true
+	offline.toggled.connect(_offline_changed)
 	offline.tooltip_text = "Skip downloads and use only local files."
 	offline.text = "Offline"
 	offline.button_pressed = EditorInterface.get_editor_settings().get_project_metadata(CACHE_KEY, "offline", false)
@@ -1615,12 +1727,27 @@ func _create_window() -> void:
 	open_cache.tooltip_text = "View downloaded tools and build logs."
 	open_cache.pressed.connect(_open_cache)
 	row.add_child(open_cache)
+	var project := Button.new()
+	project.text = "Open Project"
+	project.tooltip_text = "Open native_game, or the project folder before the first build."
+	button_icons[project] = "Filesystem"
+	project.pressed.connect(func():
+		var folder := ProjectSettings.globalize_path("res://native_game")
+		if not DirAccess.dir_exists_absolute(folder):
+			folder = ProjectSettings.globalize_path("res://")
+		reveal_folder.call(folder, true)
+	)
+	row.add_child(project)
 	build_button = Button.new()
 	build_button.text = "Build"
 	build_button.disabled = true
 	button_icons[build_button] = "Play"
 	build_button.pressed.connect(_build_project)
-	row.add_child(build_button)
+	var close := window.get_ok_button()
+	var footer := close.get_parent()
+	footer.add_child(build_button)
+	if not DisplayServer.get_swap_cancel_ok():
+		footer.move_child(build_button, close.get_index())
 	for button: Button in row.get_children():
 		_align_button(button)
 	# Respect exact tool paths saved by previous releases until the picker changes them.
@@ -1667,7 +1794,7 @@ func _create_window() -> void:
 		_refresh_theme()
 		_apply_spacing(layout)
 	refresh.call()
-	layout.theme_changed.connect(refresh)
+	EditorInterface.get_base_control().theme_changed.connect(refresh)
 
 
 func _ready_to_build() -> bool:
@@ -1687,13 +1814,25 @@ func _refresh_build() -> void:
 	build_button.disabled = (stopping or scanning) if busy else not _ready_to_build()
 	if build_button.disabled:
 		hint = "Finishing…" if busy else "Install and check all dependencies to enable Build."
+	for mode in ["normal", "hover"]:
+		var suffix: String = "" if mode == "normal" else "_hover"
+		build_button.remove_theme_stylebox_override(mode)
+		build_button.remove_theme_color_override("font" + suffix + "_color")
+		build_button.remove_theme_color_override("icon_" + mode + "_color")
+		if not busy and not build_button.disabled:
+			var fill := build_button.get_theme_stylebox(mode).duplicate() as StyleBoxFlat
+			if fill:
+				fill.bg_color = Color("2873bd") if mode == "normal" else Color("307fc7")
+				fill.border_color = fill.bg_color
+				build_button.add_theme_stylebox_override(mode, fill)
+			build_button.add_theme_color_override("font" + suffix + "_color", Color.WHITE)
+			build_button.add_theme_color_override("icon_" + mode + "_color", Color.WHITE)
 	build_button.accessibility_name = caption
 	build_button.accessibility_description = hint
 	build_button.set_meta("hint", hint)
 	button_icons[build_button] = "Stop" if busy else "Play"
-	var content := build_button.get_child(0)
-	content.get_child(1).text = caption
-	content.get_child(0).texture = EditorInterface.get_editor_theme().get_icon(button_icons[build_button], "EditorIcons")
+	build_button.text = caption
+	build_button.icon = EditorInterface.get_editor_theme().get_icon(button_icons[build_button], "EditorIcons")
 
 
 func _build_project() -> void:
@@ -1710,17 +1849,19 @@ func _open() -> void:
 	if not busy:
 		_inventory(true)
 		_audit()
+		_refresh_catalog()
 		if output.text.is_empty():
 			status.text = ""
 			output.text = "Project    %s\nCache     %s" % [ProjectSettings.globalize_path("res://native_game"), cache]
 	var available := EditorInterface.get_base_control().get_viewport_rect().size
-	var preferred := Vector2(880, 700) * EditorInterface.get_editor_scale()
+	var preferred := Vector2(880, 750) * EditorInterface.get_editor_scale()
 	var target := Vector2i(preferred.min(available * 0.88))
 	# Leave room for the log on small displays.
 	var compact := target.y < 570 * EditorInterface.get_editor_scale()
-	var weights := [33, 24, 14, 29] if target.x < 720 * EditorInterface.get_editor_scale() else [31, 21, 13, 35]
+	var weights := [30, 21, 12, 37] if target.x < 720 * EditorInterface.get_editor_scale() else [30, 18, 12, 40]
 	for col in range(4):
 		dependencies.set_column_expand_ratio(col, weights[col])
+	output.get_parent().add_theme_constant_override("separation", roundi((10 if compact else 16) * EditorInterface.get_editor_scale()))
 	subtitle.visible = not compact
 	separator.visible = not compact
 	var spacing := roundi((4 if compact else 8) * EditorInterface.get_editor_scale())
@@ -1823,6 +1964,10 @@ func _begin(target_key := "") -> void:
 		return
 	if pending.has("python") and only in ["", "python"]:
 		python = str(choices.python).path_join("python.exe")
+		_bootstrap()
+		return
+	if only == "python" and OS.get_name() == "Windows" and not choices.has("python") and selected_versions.python == "auto":
+		python = cache.path_join(packages.python.folder).path_join("python.exe")
 		_bootstrap()
 		return
 	python_queue = _python_candidates(_search_paths())
@@ -1964,13 +2109,12 @@ func _launch() -> void:
 		"--cache", cache, "--job", job, "--godot", OS.get_executable_path()])
 	if only != "":
 		args.append_array(["--only", only])
-		if only == "compiler" and selected_versions.compiler == "auto" and OS.get_name() == "Windows":
-			args.append_array(["--compiler-version", "default"])
+
 	if offline.button_pressed:
 		args.append("--offline")
 	for key in selected_versions:
-		if (only == "" or only == key) and selected_versions[key] not in ["auto", "local"]:
-			args.append_array(["--" + key + "-version", selected_versions[key]])
+		if only == "" or only == key:
+			_add_version(args, key, only == key)
 	for key in ["sdk", "scons"]:
 		if choices.has(key):
 			args.append_array(["--" + key, choices[key]])
@@ -1980,6 +2124,7 @@ func _launch() -> void:
 		args.append_array(["--compiler-root", choices.compiler, "--install", "compiler"])
 	elif not _clean_path(custom_bin).is_empty():
 		args.append_array(["--compiler", _clean_path(custom_bin)])
+	_write_catalog(job)
 	pid = OS.create_process(python, args)
 	if pid <= 0:
 		_finish("Cannot start Python. Select its folder using the Python folder button.")
@@ -2155,7 +2300,7 @@ func _cancel() -> void:
 # Only consume messages from this run, never sweep the shared jobs directory.
 func _clean_messages(directory: String, inspection := false) -> void:
 	for name in DirAccess.get_files_at(directory):
-		var transient := name in ["building", "python.name", "compiler.name", "result"]
+		var transient := name in ["catalog.json", "building", "python.name", "compiler.name", "result"]
 		transient = transient or (name.begins_with("step-") and name.ends_with(".json"))
 		transient = transient or (name.begins_with("python-") and name.ends_with(".ok"))
 		transient = transient or (name.begins_with("terminal-") and name.ends_with(".txt"))
@@ -2185,3 +2330,158 @@ func _finish(message: String) -> void:
 	_set_busy(false)
 	only = ""
 	status.text = message
+	for key in DEPS:
+		_apply_latest(key)
+
+
+func _offline_changed(enabled: bool) -> void:
+	EditorInterface.get_editor_settings().set_project_metadata(CACHE_KEY, "offline", enabled)
+	if enabled:
+		for client in fetching.values():
+			client.cancel_request()
+			client.queue_free()
+		fetching.clear()
+	elif window.visible:
+		_refresh_catalog()
+
+
+func _refresh_catalog() -> void:
+	if offline.button_pressed or not _supported_host():
+		return
+	var urls := {
+		"sdk":"https://api.github.com/repos/godotengine/godot-cpp/tags",
+		"scons":"https://pypi.org/pypi/scons/json"
+	}
+	if OS.get_name() == "Windows":
+		urls.python = "https://www.python.org/ftp/python/"
+		urls.compiler = "https://api.github.com/repos/brechtsanders/winlibs_mingw/releases/latest"
+	for key in urls:
+		if not fetching.has(key) and Time.get_unix_time_from_system() - checked.get(key, 0) > 21600:
+			_fetch_release(key, urls[key])
+
+
+func _fetch_release(key: String, url: String, extra := {}) -> void:
+	var client := HTTPRequest.new()
+	client.timeout = 15
+	client.body_size_limit = 24000000 if key == "sdk" else 2000000
+	client.max_redirects = 0
+	add_child(client)
+	fetching[key] = client
+	client.request_completed.connect(func(result, code, _headers, body):
+		client.queue_free()
+		if fetching.get(key) != client:
+			return
+		fetching.erase(key)
+		if result == HTTPRequest.RESULT_SUCCESS and code == 200 and not offline.button_pressed:
+			_read_release(key, body, extra)
+		elif key == "python" and code == 404 and not extra.get("remaining", []).is_empty() and not offline.button_pressed:
+			_python_digest(extra.remaining)
+	)
+	if client.request(url, ["User-Agent: Godot-Cpp-Setup"]) != OK:
+		fetching.erase(key)
+		client.queue_free()
+
+
+func _read_release(key: String, body: PackedByteArray, extra: Dictionary) -> void:
+	var rx := RegEx.new()
+	var data = null
+	var pkg := {}
+	var id := ""
+	var current: String = _package(key, latest[key]).label.get_slice(" ", 1)
+	var raw := body.get_string_from_utf8()
+	if key != "python" or not extra.is_empty():
+		data = JSON.parse_string(raw)
+		if data == null:
+			return
+	match key:
+		"python":
+			if extra.is_empty():
+				rx.compile('href="(3[.][0-9]+[.][0-9]+)/"')
+				var candidates := []
+				for hit in rx.search_all(raw):
+					var v := hit.get_string(1)
+					if v.naturalnocasecmp_to(current) > 0:
+						candidates.append(v)
+				candidates.sort_custom(func(a, b): return a.naturalnocasecmp_to(b) > 0)
+				if not candidates.is_empty():
+					_python_digest(candidates)
+					return
+			else:
+				var digest: Dictionary = data.get("messageSignature", {}).get("messageDigest", {})
+				if digest.get("algorithm") != "SHA2_256":
+					return
+				id = extra.version
+				var tag := "python3" + id.get_slice(".", 1)
+				pkg = {"label":"Python " + id, "folder":"python-" + id, "url":extra.url,
+					"sha256":Marshalls.base64_to_raw(digest.digest).hex_encode(),
+					"required":["python.exe", tag + ".dll", tag + ".zip", tag + "._pth", "_ssl.pyd", "_hashlib.pyd"]}
+		"compiler":
+			rx.compile("^winlibs-x86_64-posix-seh-gcc-([0-9]+[.][0-9]+[.][0-9]+)-mingw-w64ucrt-[0-9.r-]+[.]zip$")
+			for asset in data.get("assets", []):
+				var hit := rx.search(asset.name)
+				if not hit or not str(asset.get("digest", "")).begins_with("sha256:") or not asset.browser_download_url.begins_with("https://github.com/brechtsanders/winlibs_mingw/releases/download/"):
+					continue
+				var v := hit.get_string(1)
+				id = "gcc-" + v
+				pkg = {"label":"GCC " + v, "expected":"GCC " + v, "folder":id, "archive_root":"mingw64", "url":asset.browser_download_url, "sha256":asset.digest.substr(7)}
+				break
+		"scons":
+			id = data.info.version
+			rx.compile("^[0-9]+[.][0-9]+[.][0-9]+$")
+			if not rx.search(id):
+				return
+			for file in data.urls:
+				if file.filename.to_lower() == "scons-" + id + "-py3-none-any.whl" and not file.yanked and file.url.begins_with("https://files.pythonhosted.org/"):
+					pkg = {"label":"SCons " + id, "folder":"scons-" + id, "url":file.url, "sha256":file.digests.sha256}
+					break
+		"sdk":
+			if extra.is_empty():
+				rx.compile("^godot-(4[.][0-9]+(?:[.][0-9]+)?)-stable$")
+				var commit := ""
+				for tag in data:
+					var hit := rx.search(tag.name)
+					if hit and int(hit.get_string(1).get_slice(".", 1)) <= Engine.get_version_info().minor and hit.get_string(1).naturalnocasecmp_to(current) > 0:
+						current = hit.get_string(1)
+						commit = tag.commit.sha
+				if commit.length() == 40 and commit.is_valid_hex_number(false):
+					_fetch_release(key, "https://raw.githubusercontent.com/godotengine/godot-cpp/" + commit + "/gdextension/extension_api.json", {"version":current, "commit":commit})
+					return
+			elif data is Dictionary and data.has("classes"):
+				id = extra.version
+				var hash := HashingContext.new()
+				hash.start(HashingContext.HASH_SHA256)
+				hash.update(body)
+				pkg = {"label":"godot-cpp " + id, "folder":"godot-cpp-" + extra.commit, "project_folder":"godot-cpp-" + id, "url":"https://codeload.github.com/godotengine/godot-cpp/zip/" + extra.commit, "commit":extra.commit, "api_sha256":hash.finish().hex_encode()}
+	checked[key] = Time.get_unix_time_from_system()
+	if pkg.is_empty():
+		return
+	if key != "sdk" and (pkg.sha256.length() != 64 or not pkg.sha256.is_valid_hex_number(false)):
+		return
+	if versions[key].has(id):
+		_apply_latest(key)
+		return
+	if not releases.has(key):
+		releases[key] = {}
+	releases[key][id] = pkg
+	versions[key][id] = pkg
+	EditorInterface.get_editor_settings().set_project_metadata(CACHE_KEY, "release_history", releases.duplicate(true))
+	_apply_latest(key)
+
+
+func _apply_latest(key: String) -> void:
+	if busy or pending.has(key):
+		checked.erase(key)
+		return
+	var old: String = latest[key]
+	latest[key] = _newest(key)
+	if old != latest[key] and selected_versions[key] == "auto" and (not choices.has(key) or _automatic_path(key, _visible_path(key))):
+		choices.erase(key)
+		_apply_version(key, "auto")
+		_inventory(true, key)
+		_audit(key)
+
+
+func _python_digest(candidates: Array) -> void:
+	var v: String = candidates.pop_front()
+	var url := "https://www.python.org/ftp/python/%s/python-%s-embed-amd64.zip" % [v, v]
+	_fetch_release("python", url + ".sigstore", {"version":v, "url":url, "remaining":candidates})

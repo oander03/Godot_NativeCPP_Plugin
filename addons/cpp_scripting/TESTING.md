@@ -1,3 +1,7 @@
+# v0.1.9.4 implementation notes
+
+Godot 4.8 on Linux passed the dialog, dependency controls, offline build with SCons 4.11.1 and standalone launch. A separate preview test confirmed the cache path was revealed. Windows catalog simulation selected GCC 16.2.0 and Python 3.15.3. Both Windows ZIP hashes and required files were checked. Windows rendering and native compilation were not tested.
+
 # v0.1.9.3 implementation notes
 
 Godot 4.8 on Linux passed the dialog test and offline editor build with a standalone game launch. The smoke test checks for leftover game objects, staging folders and signature files. All 31 worker tests passed, including preservation of unrelated files during legacy staging cleanup.

@@ -43,7 +43,7 @@ func _test_dialog() -> void:
 			for control in output.get_parent().get_children():
 				if control.visible:
 					var rect := (control as Control).get_global_rect()
-					if rect.position.y - bottom != gap or rect.position.x != gap:
+					if rect.position.y - bottom != (gap if bottom == 0 else output.get_parent().get_theme_constant("separation")) or rect.position.x != gap:
 						get_tree().quit(12)
 						return
 					bottom = rect.end.y
@@ -55,7 +55,7 @@ func _test_dialog() -> void:
 			if panel.border_width_bottom + panel.border_width_top + panel.border_width_left + panel.border_width_right != 0 or rows.scons.get_next() != null:
 				get_tree().quit(16)
 				return
-			if close.intersects(build_button.get_global_rect()):
+			if close.intersects(build_button.get_global_rect()) or build_button.get_parent() != window.get_ok_button().get_parent():
 				get_tree().quit(15)
 				return
 			if close.position.y - bottom != gap:
@@ -130,7 +130,7 @@ func _test_dialog() -> void:
 		var file := found.path_join(name)
 		DirAccess.make_dir_recursive_absolute(file.get_base_dir())
 		var handle := FileAccess.open(file, FileAccess.WRITE)
-		handle.store_string('__version__="4.9.1"')
+		handle.store_string('__version__="%s"' % packages.scons.label.get_slice(" ", 1))
 		handle.close()
 	choices.scons = dest
 	rescan.pressed.emit()
@@ -138,6 +138,11 @@ func _test_dialog() -> void:
 		get_tree().quit(35)
 		return
 	print("RESCAN_OK")
+	for base in ["res://native_game", "res://.cpp-deps"]:
+		var sdk := ProjectSettings.globalize_path(base).path_join(_sdk_path().get_file())
+		if not _automatic_path("sdk", sdk + "/") or _automatic_path("sdk", sdk + "-manual"):
+			get_tree().quit(36)
+			return
 	print("DIALOG_OK")
 	get_tree().quit()
 
@@ -171,6 +176,8 @@ func _test_rows() -> bool:
 		folders[key] = folder
 		_state(key, "Verified", "System")
 		var action: Button = actions[key]
+		if folder_buttons[key].size != Vector2.ONE * action.size.y:
+			return false
 		if not action.disabled or not action.button_pressed or action.text != "Downloaded":
 			return false
 		motion.position = Vector2(20, dependencies.get_item_area_rect(item, 0).get_center().y)
@@ -265,7 +272,7 @@ func _test_feedback() -> bool:
 		return false
 	motion.position = _preview_rect(rows.python).get_center()
 	dependencies.gui_input.emit(motion)
-	if not row_tip.visible or tip_label.text != folders.python:
+	if not row_tip.visible or tip_label.text != "Double-click to open folder\n" + folders.python:
 		return false
 	var initial := row_tip.position
 	motion.position.x += 10
@@ -278,7 +285,7 @@ func _test_feedback() -> bool:
 	dependencies.gui_input.emit(motion)
 	for frame in range(3):
 		await get_tree().process_frame
-	if not row_tip.visible or tip_label.text != "Download to " + cache.path_join(packages.scons.folder):
+	if not row_tip.visible or not tip_label.text.ends_with("Download to " + cache.path_join(packages.scons.folder)):
 		return false
 	var long_path := ProjectSettings.globalize_path("res://").path_join("tool-path-test-" + str(Time.get_ticks_usec()) + "abc".repeat(26))
 	if DirAccess.make_dir_absolute(long_path) != OK:
@@ -291,7 +298,7 @@ func _test_feedback() -> bool:
 	dependencies.gui_input.emit(motion)
 	for frame in range(3):
 		await get_tree().process_frame
-	var fits := row_tip.visible and tip_label.text == long_path and Rect2(Vector2.ZERO, Vector2(window.size)).encloses(row_tip.get_global_rect())
+	var fits := row_tip.visible and tip_label.text == "Double-click to open folder\n" + long_path and Rect2(Vector2.ZERO, Vector2(window.size)).encloses(row_tip.get_global_rect())
 	DirAccess.remove_absolute(long_path)
 	if not fits:
 		return false
