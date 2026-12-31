@@ -77,7 +77,7 @@ func _test_dialog() -> void:
 			if right != dependencies.get_global_rect().end.x:
 				get_tree().quit(22)
 				return
-			if output.get_parent().size.y > scroll.size.y or dependencies.get_item_area_rect(rows.scons).end.y > dependencies.size.y:
+			if output.get_parent().size.y > scroll.size.y or dependencies.get_item_area_rect(rows.scons, 0).end.y != dependencies.size.y:
 				get_tree().quit(9)
 				return
 			if scroll.get_v_scroll_bar().visible or window.size != first or output.size.y < 50:

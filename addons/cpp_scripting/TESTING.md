@@ -1,4 +1,4 @@
-# v0.1.6.6 implementation notes
+# v0.1.6.7 implementation notes
 
 ## Scope and decisions
 
@@ -85,3 +85,7 @@ Headless Linux tests in Godot 4.5 and 4.8 checked tooltip delay, pointer trackin
 ## 0.1.6.6 Table and hover feedback
 
 Godot 4.8 headless checks cover full-width toolbar layout, centered icons and labels, left alignment, one full-width hover highlight with equal clearance above and below, selected button hover styling and the single-line tooltip for both short and long paths. Rows with no available folder do not show a click prompt.
+
+## 0.1.6.7 Table spacing and tooltips
+
+The Godot 4.8 dialog check verifies that the final row ends at the table edge and that folder hints use the same text for every installed dependency.

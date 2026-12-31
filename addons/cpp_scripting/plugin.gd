@@ -30,6 +30,7 @@ var header_box := StyleBoxFlat.new()
 var hover_box := StyleBoxFlat.new()
 var hovered: TreeItem
 var row_tip: Panel
+var tip_icon: TextureRect
 var tip_label: Label
 var tip_delay: Timer
 var tip_pointer := Vector2.ZERO
@@ -139,6 +140,9 @@ func _create_row_tip() -> void:
 	row_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row_tip.hide()
 	overlay.add_child(row_tip)
+	tip_icon = TextureRect.new()
+	tip_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row_tip.add_child(tip_icon)
 	tip_label = Label.new()
 	tip_label.theme_type_variation = "TooltipLabel"
 	tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -179,8 +183,11 @@ func _show_row_tip() -> void:
 	var spacing := tip_label.get_theme_constant("line_spacing")
 	tip_label.size.y = padding.y + lines * tip_label.get_line_height() + (lines - 1) * spacing
 	var panel := row_tip.get_theme_stylebox("panel")
-	tip_label.position = panel.get_offset()
-	row_tip.size = tip_label.size + panel.get_minimum_size()
+	var offset := tip_icon.size.x + roundf(7 * EditorInterface.get_editor_scale())
+	var height := maxf(tip_icon.size.y, tip_label.size.y)
+	tip_icon.position = panel.get_offset() + Vector2(0, floorf((height - tip_icon.size.y) / 2))
+	tip_label.position = panel.get_offset() + Vector2(offset, floorf((height - tip_label.size.y) / 2))
+	row_tip.size = Vector2(offset + tip_label.size.x, height) + panel.get_minimum_size()
 	row_tip.show()
 	_position_row_tip()
 
@@ -494,7 +501,7 @@ func _style_table(theme: Theme) -> void:
 	frame.content_margin_left = roundi(8 * scale)
 	frame.content_margin_right = frame.content_margin_left
 	frame.content_margin_top = roundi(4 * scale)
-	frame.content_margin_bottom = frame.content_margin_top
+	frame.content_margin_bottom = 0
 	dependencies.add_theme_stylebox_override("panel", frame)
 	dependencies.add_theme_constant_override("inner_item_margin_left", roundi(8 * scale))
 	header_box.bg_color = base.lerp(ink, 0.05)
@@ -568,6 +575,34 @@ func _style_toolbar(theme: Theme, accent: Color, dark: bool) -> void:
 	separator.add_theme_stylebox_override("separator", line)
 
 
+func _style_row_tip(theme: Theme, accent: Color, dark: bool) -> void:
+	var scale := EditorInterface.get_editor_scale()
+	var base := theme.get_color("base_color", "Editor")
+	var ink := theme.get_color("font_color", "Editor")
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = base.darkened(0.35) if dark else base.lightened(0.75)
+	panel.border_color = panel.bg_color.lerp(ink, 0.23)
+	panel.set_border_width_all(maxi(1, roundi(scale)))
+	panel.set_corner_radius_all(roundi(6 * scale))
+	panel.shadow_color = Color(0, 0, 0, 0.24 if dark else 0.12)
+	panel.shadow_size = roundi(4 * scale)
+	panel.shadow_offset = Vector2(0, roundf(2 * scale))
+	panel.content_margin_left = roundf(10 * scale)
+	panel.content_margin_right = panel.content_margin_left
+	panel.content_margin_top = roundf(6 * scale)
+	panel.content_margin_bottom = panel.content_margin_top
+	row_tip.theme = theme
+	row_tip.add_theme_stylebox_override("panel", panel)
+	tip_icon.texture = theme.get_icon("Folder", "EditorIcons")
+	tip_icon.size = tip_icon.texture.get_size()
+	tip_icon.modulate = accent
+	tip_label.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	tip_label.add_theme_color_override("font_color", ink)
+	tip_label.add_theme_font_size_override("font_size", roundi(theme.get_font_size("main_size", "EditorFonts") * 0.93))
+	if row_tip.visible:
+		_show_row_tip()
+
+
 func _refresh_theme() -> void:
 	var theme := EditorInterface.get_editor_theme()
 	var size := theme.get_icon("Tools", "EditorIcons").get_width()
@@ -582,8 +617,7 @@ func _refresh_theme() -> void:
 	_style_table(theme)
 	_status_icons(theme, size)
 	_style_toolbar(theme, accent, dark)
-	row_tip.theme = theme
-	row_tip.add_theme_stylebox_override("panel", theme.get_stylebox("panel", "TooltipPanel"))
+	_style_row_tip(theme, accent, dark)
 	var colors := {
 		"python": Color("ffcd69") if dark else Color("996300"),
 		"compiler": theme.get_color("accent_color", "Editor"),
@@ -634,9 +668,9 @@ func _apply_spacing(layout: VBoxContainer, toolbar: HBoxContainer) -> void:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup  ·  0.1.6.6"
+	window.title = "C++ Setup  ·  0.1.6.7"
 	window.get_ok_button().text = "Close"
-	window.get_ok_button().tooltip_text = "Close this window. An active build will keep running."
+	window.get_ok_button().tooltip_text = "Close this window without stopping the build."
 	window.exclusive = false
 	EditorInterface.get_base_control().add_child(window)
 	# Wrapped labels initially have zero available width. Keep their transient
@@ -665,25 +699,25 @@ func _create_window() -> void:
 	layout.add_child(row)
 	offline = Button.new()
 	offline.toggle_mode = true
-	offline.tooltip_text = "Use installed tools and cached files only."
+	offline.tooltip_text = "Skip downloads and use only local files."
 	offline.text = "Offline"
 	offline.button_pressed = EditorInterface.get_editor_settings().get_project_metadata(CACHE_KEY, "offline", false)
 	row.add_child(offline)
 	toggle = Button.new()
 	toggle.toggle_mode = true
-	toggle.text = "Tool paths"
-	toggle.tooltip_text = "Show or hide the compiler and Python paths."
+	toggle.text = "Custom Paths"
+	toggle.tooltip_text = "Choose which compiler and Python installation to use."
 	button_icons[toggle] = "Tools"
 	row.add_child(toggle)
 	var open_cache := Button.new()
-	open_cache.text = "Open cache"
+	open_cache.text = "Open Cache"
 	button_icons[open_cache] = "Folder"
-	open_cache.tooltip_text = "Open the folder with downloaded tools and build logs."
+	open_cache.tooltip_text = "View downloaded tools and build logs."
 	open_cache.pressed.connect(_open_cache)
 	row.add_child(open_cache)
 	var open_project := Button.new()
-	open_project.text = "Source files"
-	open_project.tooltip_text = "Open the C++ folder or, before setup, the project folder."
+	open_project.text = "Plugin Files"
+	open_project.tooltip_text = "Open your C++ source folder. Before setup, this opens the project folder."
 	button_icons[open_project] = "Script"
 	open_project.pressed.connect(func():
 		var path := ProjectSettings.globalize_path("res://native_game")
@@ -732,7 +766,7 @@ func _create_window() -> void:
 	layout.add_child(output)
 	# Use the native dialog spacers and platform order, keeping Close as the safe default.
 	start = window.add_button("Set Up & Build", not DisplayServer.get_swap_cancel_ok())
-	start.tooltip_text = "Install missing tools and test the C++ build. Only build projects you trust."
+	start.tooltip_text = "Install missing tools, then build and test your C++ code. Only build projects you trust."
 	button_icons[start] = "Play"
 	start.pressed.connect(_begin)
 	cancel = Button.new()
@@ -772,7 +806,11 @@ func _open() -> void:
 	separator.visible = not compact
 	advanced.vertical = not compact
 	var padding := 1 if compact else 5
-	dependencies.add_theme_constant_override("v_separation", roundi(padding * EditorInterface.get_editor_scale()))
+	var spacing := roundi((padding + 3) * EditorInterface.get_editor_scale())
+	# Tree adds v_separation below its last item. Keep spacing inside each row.
+	dependencies.add_theme_constant_override("v_separation", 0)
+	dependencies.add_theme_constant_override("inner_item_margin_top", spacing)
+	dependencies.add_theme_constant_override("inner_item_margin_bottom", spacing)
 	window.min_size = target
 	window.popup_centered(target)
 
@@ -936,7 +974,7 @@ func _launch() -> void:
 		args.append_array(["--compiler", custom_bin.text.strip_edges()])
 	pid = OS.create_process(python, args)
 	if pid <= 0:
-		_finish("Cannot start Python. Choose its executable under Tool paths.")
+		_finish("Cannot start Python. Choose its executable under Custom Paths.")
 
 
 func _read_terminal() -> void:

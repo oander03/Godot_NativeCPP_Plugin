@@ -1,4 +1,4 @@
-# C++ Scripting v0.1.6.6
+# C++ Scripting v0.1.6.7
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
@@ -14,18 +14,18 @@ The first build compiles the bindings. Later builds reuse object files. The tool
 
 ## Requirements and downloads
 
-- **Windows x86_64** uses an existing MinGW-w64 g++ toolchain and Python on PATH where available. If missing, setup fetches portable LLVM-MinGW UCRT 20250319 and CPython 3.12.10. Allow 1.5 GB of free space and a short project path. No Visual Studio installation or system PATH change is required. If an old Python is detected, select a compatible interpreter under Tool paths.
+- **Windows x86_64** uses an existing MinGW-w64 g++ toolchain and Python on PATH where available. If missing, setup fetches portable LLVM-MinGW UCRT 20250319 and CPython 3.12.10. Allow 1.5 GB of free space and a short project path. No Visual Studio installation or system PATH change is required. If an old Python is detected, select a compatible interpreter under Custom Paths.
 - **Linux x86_64** requires an existing Python 3.9+ and GCC toolchain with g++, gcc, ar and a working C++17 linker. The addon does not modify system packages.
 - Both use the pinned SCons 4.9.1 wheel and official godot-cpp 4.5 stable source. The worker verifies downloaded archives against packages.json before extraction. Downloads use python.org, files.pythonhosted.org, GitHub and GitHub's release and source hosts. No third-party toolchain is bundled. Retain upstream notices when distributing any of their components.
-- **Tool paths** accepts a full path to Python and a compiler bin folder. These choices are local to this project. Only use trusted executables, build files, dependency directories and caches.
-- **Offline** uses the existing tool cache. Click **Open cache** for the location. To provision a fresh machine, copy the archives from a successful setup into the same cache location. Keep the original filenames for Python, LLVM-MinGW and SCons. Name the godot-cpp archive godot-cpp-e83fd0904c13356ed1d4c3d09f8bb9132bdc6b77.zip. The URLs and hashes are in packages.json. Linux needs only the bindings archive and SCons wheel.
+- **Custom Paths** accepts a full path to Python and a compiler bin folder. These choices are local to this project. Only use trusted executables, build files, dependency directories and caches.
+- **Offline** uses the existing tool cache. Click **Open Cache** for the location. To provision a fresh machine, copy the archives from a successful setup into the same cache location. Keep the original filenames for Python, LLVM-MinGW and SCons. Name the godot-cpp archive godot-cpp-e83fd0904c13356ed1d4c3d09f8bb9132bdc6b77.zip. The URLs and hashes are in packages.json. Linux needs only the bindings archive and SCons wheel.
 - To repair the cache, close Godot, move the affected package folder and archive aside, and rerun online. To recover a damaged SDK, move native_game/godot-cpp aside first. Setup never resets your existing project sources. If a pinned checksum changes, inspect the upstream package before changing any pin.
 
 ## Build ownership and recovery
 
 A fresh setup prepares a temporary project inside the project root. It publishes native_game only after the compiled node passes a separate Godot load and method-call test. The editor then discovers game.gdextension through its own scan. Rebuilding an existing starter compiles into .staging and replaces the debug library after verification. Stop running games before building. Avoid concurrent builds in the same project. Cancelling during a download may take until the current network read finishes.
 
-**Source files** opens the game folder. Its README explains the standard command-line build and how to extend the trimmed binding profile. Disable the plugin before deleting addons/cpp_scripting. Keep native_game and rebuild if needed. An unrelated native_game folder or modified descriptor is left for a manual build. A changed entry point, removed CppHello or missing greet() also calls for a manual build.
+**Plugin Files** opens the game folder. Its README explains the standard command-line build and how to extend the trimmed binding profile. Disable the plugin before deleting addons/cpp_scripting. Keep native_game and rebuild if needed. An unrelated native_game folder or modified descriptor is left for a manual build. A changed entry point, removed CppHello or missing greet() also calls for a manual build.
 
 The full compiler output is shown in the dialog. Find the full output.log under the cache's jobs folder. If compilation fails, fix the first compiler error and rerun. On Windows, close other editors and running games if the DLL is locked. First setup needs network access unless the cache has been provisioned. macOS, ARM, double-precision builds, MSVC setup and export automation are outside this version.
 
@@ -42,17 +42,17 @@ The second command runs a real build in a temporary project. It downloads prereq
 
 ## Dependency status
 
-The installer follows your Godot editor theme, including fonts, colors, spacing and icons. On short screens, the two Tool paths fields sit side by side and the description is hidden to leave room for the build log.
+The installer follows your Godot editor theme, including fonts, colors, spacing and icons. On short screens, the two Custom Paths fields sit side by side and the description is hidden to leave room for the build log.
 
-Hover over a dependency to highlight it. Click anywhere on a Downloaded row to open the folder containing the tool or bindings. The tooltip follows the pointer and says “Click to open folder location” without displaying the path. Missing and unverified rows have no folder action.
+Hover over a dependency to highlight it. Click anywhere on a Downloaded row to open the folder containing the tool or bindings. The tooltip follows the pointer and says “Click to open folder location”. Missing and unverified rows have no folder action.
 
-Offline and Tool paths stay highlighted while active. Open cache and Source files highlight only while pressed. Hover over any button for a short description.
+Offline and Custom Paths stay highlighted while active. Open Cache and Plugin Files highlight only while pressed. Hover over any button for a short description.
 
 The restart reminder only appears when a run downloads a new package and Godot needs to reload the extension. A cached rebuild can still leave the previous native library in the running editor. If you see the old behavior, reopen the project.
 
 The four rows show Python, the C++ compiler, godot-cpp and SCons. Opening the dialog checks local files and the SDK API hash without executing installed tools. Downloaded means the required files were found, including tools already installed on your system. The build action checks the selected Python, tests C++17 compilation and linking, checks SDK files and runs the pinned SCons build. Not Downloaded means no installation was found. Unverified means the check was inconclusive, an installation is incomplete or a cached archive still needs verification.
 
-During setup the active row shows progress and elapsed time. Location shows where the dependency is used from (System, Custom, Project or Cache). Elapsed time includes checks and unpacking. Python includes startup and any portable download. Elapsed times are for the current run. Earlier runs have logs under Open cache → jobs. The terminal shows live build output. Click the copy icon beside Build log to copy the displayed text.
+During setup the active row shows progress and elapsed time. Location shows where the dependency is used from (System, Custom, Project or Cache). Elapsed time includes checks and unpacking. Python includes startup and any portable download. Elapsed times are for the current run. Earlier runs have logs under Open Cache → jobs. The terminal shows live build output. Click the copy icon beside Build log to copy the displayed text.
 
 ## Recovering from an interrupted SCons download
 
