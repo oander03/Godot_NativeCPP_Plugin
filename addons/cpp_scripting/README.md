@@ -1,4 +1,4 @@
-# C++ Scripting v0.1.9.0
+# C++ Scripting v0.1.9.1
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
@@ -16,7 +16,7 @@ The first build compiles the bindings. Later builds reuse object files. The tool
 
 Use the arrow at the right of a dependency name. The selection applies to the next build and is saved per project. Switching releases clears the previous custom path for that row. Pick a folder again to use another destination. Existing files stay in place. Selecting an existing Python or compiler folder returns that row to local tool detection. Open the installer only in trusted projects. It runs the selected Python and compiler and imports the selected SCons package during its background checks.
 
-Windows x86_64 offers Python 3.13.12, 3.12.10 and 3.12.9, LLVM-MinGW 20250319, and GCC 14.1.0 or 13.2.0 via w64devkit. Auto-pick remains the default. Linux uses installed Python and GCC. Both platforms offer SCons 4.9.1, 4.9.0 and 4.8.1, and godot-cpp 4.5 or 4.4.1. Download choices require a single-precision Godot 4.5+ 4.x editor on a supported x86_64 host. Older bindings expose only the older API. Your own code must use APIs included in the selected bindings.
+Windows x86_64 offers Python 3.13.12, 3.12.10 and 3.12.9, LLVM-MinGW 20250319, and GCC 14.1.0 or 13.2.0 via w64devkit. Auto-pick appears on all four rows. The bright blue marker shows your selection. The muted blue marker shows which tool Auto-pick chose. A detected local compiler or Python remains selectable while its executable exists. Linux uses installed Python and GCC. Both platforms offer SCons 4.9.1, 4.9.0 and 4.8.1, and godot-cpp 4.5 or 4.4.1. Download choices require a single-precision Godot 4.5+ 4.x editor on a supported x86_64 host. Older bindings expose only the older API. Your own code must use APIs included in the selected bindings.
 
 The bundled dependencies.json and plain SConstruct describe the default setup. The editor uses a temporary build script for alternate bindings and stores the older SDK beside the default under native_game/godot-cpp-4.4.1. For a manual build using this option, point the SConscript call at that SDK and use the corresponding SCons version. Download URLs and SHA-256 values for alternate releases are in versions.json. Offline uses the same archive naming scheme for each version.
 
@@ -73,7 +73,7 @@ Hover over the left icon for the status. A green check means Downloaded. The mut
 
 The installer checks the godot-cpp API hash and required files. With working Python, it checks compiler targets and the archiver, compiles and links a C++17 sample, and tests the SCons import and version. Install Python first if it is missing. Linux uses local Python and compiler installations, so their actions open the folder picker. On a fresh project, installing the SDK separately uses .cpp-deps in the project, which keeps native_game free for starter creation. Point manual builds at that SDK as described above.
 
-During setup the active row shows progress and elapsed time. Installation Path shows the detected location or the chosen destination. Elapsed time includes checks and unpacking. Python includes startup and any portable download. Elapsed times are for the current run. Earlier runs have logs under Open Cache → jobs. The terminal shows live build output. Click the copy icon beside Build log to copy the displayed text.
+Opening the window or choosing Rescan checks the full inventory. Changing a path or version checks only that dependency. Each row action has its own live timer through download, unpacking and verification. Installation Path shows the detected location or the chosen destination. Elapsed time includes checks and unpacking. Python includes startup and any portable download. Elapsed times are for the current run. Earlier runs have logs under Open Cache → jobs. The terminal shows live build output. Click the copy icon beside Build log to copy the displayed text.
 
 ## Recovering from an interrupted SCons download
 

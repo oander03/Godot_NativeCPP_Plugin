@@ -35,7 +35,8 @@ var reveal_folder := OS.shell_show_in_file_manager
 var table_header: TreeItem
 var header_box := StyleBoxFlat.new()
 var table_body: Panel
-var hover_box := StyleBoxFlat.new()
+var local_tools := {}
+var markers := {}
 var hovered: TreeItem
 var row_tip: Panel
 var tip_icon: TextureRect
@@ -103,11 +104,12 @@ func _supported_host() -> bool:
 func _version_options(key: String) -> Array:
 	if not _supported_host():
 		return []
-	if key in ["python", "compiler"]:
-		if OS.get_name() != "Windows":
-			return []
-		return ["auto"] + versions[key].keys()
-	return versions[key].keys()
+	var ids := ["auto"]
+	if key not in ["python", "compiler"] or OS.get_name() == "Windows":
+		ids.append_array(versions[key].keys())
+	if local_tools.has(key) and FileAccess.file_exists(local_tools[key][0]):
+		ids.insert(1, "local")
+	return ids
 
 
 func _load_versions() -> void:
@@ -115,10 +117,11 @@ func _load_versions() -> void:
 	default_api = api_hash
 	versions = JSON.parse_string(FileAccess.get_file_as_string(BASE + "versions.json"))
 	var settings := EditorInterface.get_editor_settings()
+	local_tools = settings.get_project_metadata(CACHE_KEY, "local_tools", {}).duplicate(true)
 	var saved: Dictionary = settings.get_project_metadata(CACHE_KEY, "versions", {})
 	identities = settings.get_project_metadata(CACHE_KEY, "identities", {}).duplicate()
 	for key in DEPS:
-		var fallback := "auto" if key in ["python", "compiler"] else "default"
+		var fallback := "auto"
 		var id: String = saved.get(key, fallback)
 		_apply_version(key, id if id in _version_options(key) else fallback)
 
@@ -129,14 +132,39 @@ func _apply_version(key: String, id: String) -> void:
 	if key == "sdk":
 		api_hash = packages.sdk.get("api_sha256", default_api)
 	if version_buttons.has(key):
-		var menu: PopupMenu = version_buttons[key].get_popup()
-		for i in menu.item_count:
-			menu.set_item_checked(i, menu.get_item_metadata(i) == id)
+		# Refresh after the popup has finished dispatching the choice.
+		_populate_versions.call_deferred(key)
+
+
+func _marker(kind: String) -> Texture2D:
+	var size := EditorInterface.get_editor_theme().get_icon("GuiOptionArrow", "EditorIcons").get_width()
+	var token := kind + str(size)
+	if not markers.has(token):
+		var color: String = {"on":"70b5ff", "auto":"6688ab", "off":"898989"}[kind]
+		var dot := "" if kind == "off" else '<circle cx="8" cy="8" r="3" fill="#%s"/>' % color
+		var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="6.5" fill="none" stroke="#%s" stroke-width="1.5"/>%s</svg>' % [color, dot]
+		var image := Image.new()
+		image.load_svg_from_string(svg, size / 16.0)
+		markers[token] = ImageTexture.create_from_image(image)
+	return markers[token]
+
+
+func _keep_local(key: String) -> void:
+	if key not in ["python", "compiler"] or selected_versions[key] != "auto":
+		return
+	var exe := _identity_file(key)
+	if exe == "" or not FileAccess.file_exists(exe):
+		return
+	var label := _dependency_name(key)
+	if label.ends_with("(auto)") or label == defaults[key].label:
+		return
+	local_tools[key] = [exe, label]
+	EditorInterface.get_editor_settings().set_project_metadata(CACHE_KEY, "local_tools", local_tools.duplicate(true))
 
 
 func _make_versions(key: String) -> void:
 	var ids := _version_options(key)
-	if ids.size() < 2:
+	if ids.is_empty():
 		return
 	var button := MenuButton.new()
 	button.flat = true
@@ -147,15 +175,10 @@ func _make_versions(key: String) -> void:
 	button.tooltip_text = "Choose a version for " + DEPS[key]
 	button.mouse_entered.connect(_hide_row_tip)
 	var menu := button.get_popup()
-	var size := EditorInterface.get_editor_theme().get_icon("GuiOptionArrow", "EditorIcons").get_width()
-	var image := Image.new()
-	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="6" fill="none" stroke="#70b5ff" stroke-width="1.5"/><circle cx="8" cy="8" r="3" fill="#70b5ff"/></svg>'
-	if image.load_svg_from_string(svg, size / 16.0) == OK:
-		menu.add_theme_icon_override("radio_checked", ImageTexture.create_from_image(image))
 	menu.about_to_popup.connect(_populate_versions.bind(key))
 	menu.index_pressed.connect(func(index: int):
 		var id: String = menu.get_item_metadata(index)
-		if id != "detected":
+		if id != "unknown":
 			_select_version(key, id)
 	)
 	version_buttons[key] = button
@@ -167,28 +190,30 @@ func _populate_versions(key: String) -> void:
 	var menu: PopupMenu = version_buttons[key].get_popup()
 	menu.clear()
 	var automatic: bool = selected_versions[key] == "auto"
-	var detected := _dependency_name(key) if automatic else ""
+	_keep_local(key)
 	var ids := _version_options(key)
-	# Reuse the actual download entry if the automatic choice is in the catalog.
-	var match_id := "detected"
+	var match_id := "default"
 	if automatic:
-		for id in versions[key]:
-			if versions[key][id].get("label", defaults[key].label) == detected:
-				match_id = id
-				ids.erase(id)
-				break
+		var detected := _dependency_name(key)
+		if "local" in ids and _identity_file(key) == local_tools[key][0] and detected != defaults[key].label:
+			match_id = "local"
+		elif "default" not in ids:
+			match_id = "unknown"
+		ids.erase(match_id)
 		ids.insert(1, match_id)
 	for id in ids:
 		var option: Dictionary = versions[key].get(id, {})
 		var label: String = option.get("menu", option.get("label", defaults[key].label))
-		if id == "auto":
-			label = "Auto-pick"
-		elif id == "detected":
-			label = detected
-		menu.add_radio_check_item(label)
+		match id:
+			"auto": label = "Auto-pick"
+			"local": label = local_tools[key][1]
+			"unknown": label = _dependency_name(key)
+		var kind := "on" if id == selected_versions[key] else ("auto" if automatic and id == match_id else "off")
+		menu.add_icon_item(_marker(kind), label)
 		var index := menu.item_count - 1
 		menu.set_item_metadata(index, id)
-		menu.set_item_checked(index, id == selected_versions[key] or (automatic and id == match_id))
+		if id == "local":
+			menu.set_item_tooltip(index, local_tools[key][0])
 
 
 func _select_version(key: String, id: String) -> void:
@@ -196,7 +221,11 @@ func _select_version(key: String, id: String) -> void:
 		return
 	if id == selected_versions[key] and id != "auto" and not choices.has(key):
 		return
+	_keep_local(key)
 	_apply_version(key, id)
+	if id == "local":
+		_set_choice(key, str(local_tools[key][0]).get_base_dir(), false, true)
+		return
 	# An old path or pending installation never authorizes a different download.
 	_set_choice(key, "", false)
 	if id != "auto":
@@ -221,11 +250,14 @@ func _remember_name(key: String, source: String) -> void:
 	var exe := _identity_file(key)
 	if exe != "" and FileAccess.file_exists(name_file) and FileAccess.file_exists(exe):
 		identities[key] = [exe, FileAccess.get_modified_time(exe), FileAccess.get_file_as_string(name_file)]
+		_keep_local(key)
 		EditorInterface.get_editor_settings().set_project_metadata(CACHE_KEY, "identities", identities)
 
 
 func _dependency_name(key: String) -> String:
-	if selected_versions[key] != "auto" or pending.has(key):
+	if selected_versions[key] == "local":
+		return local_tools[key][1]
+	if key in ["sdk", "scons"] or selected_versions[key] != "auto" or pending.has(key):
 		return packages[key].label
 	var base: String = folders.get(key, "")
 	if OS.get_name() == "Windows":
@@ -252,9 +284,7 @@ var actions := {}
 var tool_icons := {}
 var over_status := false
 var only := ""
-var audit_serial := 0
-var audit_job := ""
-var audit_pid := -1
+var audits := {}
 var alternatives := {}
 
 
@@ -349,76 +379,64 @@ func _install_row(key: String) -> void:
 			if DirAccess.dir_exists_absolute(dest) and not _matches(key, dest):
 				dest += "-repair-" + str(Time.get_ticks_usec())
 			_set_choice(key, dest, not DirAccess.dir_exists_absolute(dest))
-		elif key == "compiler" and selected_versions.compiler == "auto":
-			# A single download must use the package displayed on this row.
-			_apply_version("compiler", "default")
 	_begin(key)
 
 
-func _stop_audit() -> void:
-	audit_serial += 1
-	if audit_pid > 0 and OS.is_process_running(audit_pid):
-		var cancel_file := FileAccess.open(audit_job.path_join("cancel"), FileAccess.WRITE)
-		if cancel_file:
-			cancel_file.close()
-	audit_pid = -1
+func _stop_audit(key := "") -> void:
+	for row in audits.keys():
+		if key == "" or key == row:
+			var file := FileAccess.open(str(audits[row]).path_join("cancel"), FileAccess.WRITE)
+			if file:
+				file.close()
+			audits.erase(row)
 
 
-func _audit() -> void:
-	_stop_audit()
-	var token := audit_serial
-	await get_tree().create_timer(0.25).timeout
-	if token != audit_serial or busy or not window.visible or folders.get("python", "") == "":
+func _audit(key := "") -> void:
+	if key == "":
+		for row in ["python", "compiler", "scons"]:
+			_audit(row)
+		return
+	_stop_audit(key)
+	if key == "sdk" or folders.get(key, "") == "" or alternatives.has(key):
 		return
 	var executable := _identity_file("python")
 	if executable == "":
 		return
-	audit_job = cache.path_join("jobs/check-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
-	if DirAccess.make_dir_recursive_absolute(audit_job) != OK:
+	var directory := cache.path_join("jobs/check-%s-%d-%d" % [key, OS.get_process_id(), Time.get_ticks_usec()])
+	if DirAccess.make_dir_recursive_absolute(directory) != OK:
 		status.text = "Could not save dependency test results."
 		return
+	audits[key] = directory
 	var args := PackedStringArray(["-I", "-B", ProjectSettings.globalize_path(BASE + "setup.py"), "--inspect", "--offline",
-		"--job", audit_job, "--cache", cache, "--project", ProjectSettings.globalize_path("res://"), "--godot", OS.get_executable_path()])
-	var checks := ["python"]
-	for key in ["compiler", "scons"]:
-		if folders.get(key, "") != "" and not alternatives.has(key):
-			checks.append(key)
-			args.append_array(["--" + key, folders[key]])
-	for key in checks:
-		if selected_versions[key] != "auto":
-			args.append_array(["--" + key + "-version", selected_versions[key]])
+		"--job", directory, "--cache", cache, "--project", ProjectSettings.globalize_path("res://"), "--godot", OS.get_executable_path()])
+	if key != "python":
+		args.append_array(["--" + key, folders[key]])
+	if selected_versions[key] not in ["auto", "local"]:
+		args.append_array(["--" + key + "-version", selected_versions[key]])
 	var clock := Time.get_ticks_msec()
-	audit_pid = OS.create_process(executable, args)
-	var index := 0
-	var current := "python"
-	_state("python", "Checking", "")
-	while token == audit_serial:
-		var running := audit_pid > 0 and OS.is_process_running(audit_pid)
-		var step := audit_job.path_join("step-%d.json" % index)
-		if FileAccess.file_exists(step):
-			var data = JSON.parse_string(FileAccess.get_file_as_string(step))
-			if data is Array and data.size() >= 4 and data[0] in checks:
-				current = data[0]
-				if data[1] == "Verified" and current in ["python", "compiler"]:
-					_remember_name(current, audit_job)
-				_state(current, data[1], data[3], data[2])
-				if data[1] == "Unverified":
-					_append_terminal("\n%s failed its check. See %s\n" % [DEPS[current], audit_job])
-			index += 1
-			continue
-		var timeout := Time.get_ticks_msec() - clock > (12000 if current == "python" else 95000)
-		if not running or timeout or FileAccess.file_exists(audit_job.path_join("result")):
-			if timeout and running:
-				OS.kill(audit_pid)
-			if rows[current].get_metadata(1) == "Checking":
-				_state(current, "Unverified", "Failed")
-			audit_pid = -1
+	var process := OS.create_process(executable, args)
+	_state(key, "Checking", "", 0.0)
+	while audits.get(key) == directory:
+		var seconds := (Time.get_ticks_msec() - clock) / 1000.0
+		var running := process > 0 and OS.is_process_running(process)
+		var result := directory.path_join("result")
+		if not running or FileAccess.file_exists(result) or seconds > (12 if key == "python" else 95):
+			if running and not FileAccess.file_exists(result):
+				OS.kill(process)
+			var ok := FileAccess.file_exists(result) and FileAccess.get_file_as_string(result) == "ok"
+			if ok and key in ["python", "compiler"]:
+				_remember_name(key, directory)
+			_state(key, "Verified" if ok else "Unverified", "Installed" if ok else "Failed", seconds)
+			if not ok:
+				_append_terminal("\n%s failed its check. See %s\n" % [DEPS[key], directory])
+			audits.erase(key)
 			return
-		await get_tree().create_timer(0.09).timeout
+		rows[key].set_text(2, "%.2f s" % seconds)
+		await get_tree().create_timer(0.075).timeout
 
 
 func _other_install(key: String) -> String:
-	if selected_versions[key] not in ["default", "auto"] or choices.has(key) or pending.has(key) or (key in ["python", "compiler"] and OS.get_name() != "Windows"):
+	if selected_versions[key] not in ["default", "auto", "local"] or choices.has(key) or pending.has(key) or (key in ["python", "compiler"] and OS.get_name() != "Windows"):
 		return ""
 	for id in versions[key]:
 		var pkg: Dictionary = defaults[key].merged(versions[key][id], true)
@@ -623,10 +641,10 @@ func _sync_fields(key: String) -> void:
 		custom_bin = path
 
 
-func _set_choice(key: String, path: String, install: bool) -> void:
+func _set_choice(key: String, path: String, install: bool, pin_local := false) -> void:
 	if busy:
 		return
-	if path != "" and not install and key in ["compiler", "python"]:
+	if not pin_local and path != "" and not install and key in ["compiler", "python"]:
 		_apply_version(key, "auto")
 	pending.erase(key)
 	if path.is_empty():
@@ -637,7 +655,7 @@ func _set_choice(key: String, path: String, install: bool) -> void:
 			pending[key] = true
 	_sync_fields(key)
 	_inventory(true, key)
-	_audit()
+	_audit(key)
 	status.text = "Using automatic detection." if path.is_empty() else "Selected %s." % DEPS[key]
 	if install:
 		status.text = "%s will install here. Click Download." % DEPS[key]
@@ -874,9 +892,6 @@ func _hover(item: TreeItem) -> void:
 	if hovered == item:
 		return
 	hovered = item
-	if item:
-		_shape_hover(item)
-	dependencies.queue_redraw()
 	if not item:
 		_hide_row_tip()
 	elif row_tip.visible:
@@ -996,7 +1011,7 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 	if value == "Verified":
 		display = "Downloaded"
 		alternatives.erase(key)
-		if selected_versions[key] not in ["default", "auto"]:
+		if selected_versions[key] not in ["default", "auto", "local"]:
 			display = "Update Available"
 	elif value == "Unverified":
 		var missing := detail == "Missing" or (pending.has(key) and detail != "Test failed" and not DirAccess.dir_exists_absolute(choices[key]))
@@ -1081,6 +1096,7 @@ func _inventory(reset := false, only := "") -> void:
 	for key in DEPS:
 		if only != "" and only != key:
 			continue
+		var check_start := Time.get_ticks_usec()
 		alternatives.erase(key)
 		if choices.has(key):
 			var selected: String = choices[key]
@@ -1090,7 +1106,7 @@ func _inventory(reset := false, only := "") -> void:
 			folders[key] = selected if valid else ""
 			if valid:
 				pending.erase(key)
-				_state(key, "Verified", "Custom")
+				_state(key, "Verified", "Custom", (Time.get_ticks_usec() - check_start) / 1000000.0)
 			else:
 				_state(key, "Unverified", "Missing" if pending.has(key) or not DirAccess.dir_exists_absolute(selected) else "Needs verification")
 			continue
@@ -1145,7 +1161,7 @@ func _inventory(reset := false, only := "") -> void:
 			continue
 		folders[key] = folder
 		if folder != "":
-			_state(key, "Verified", origin)
+			_state(key, "Verified", origin, (Time.get_ticks_usec() - check_start) / 1000000.0)
 		else:
 			if not uncertain:
 				var other := _other_install(key)
@@ -1168,6 +1184,8 @@ func _steps() -> void:
 		if not item is Array or item.size() not in [4, 5] or not rows.has(item[0]):
 			continue
 		var key: String = item[0]
+		if only != "" and key != only:
+			continue
 		if item.size() == 5 and item[1] == "Verified" and item[4] is String:
 			folders[key] = _clean_path(item[4])
 			if key in ["python", "compiler"]:
@@ -1178,9 +1196,9 @@ func _steps() -> void:
 				_sync_fields(key)
 				_save_choices()
 		var seconds: float = item[2]
-		if key == "python":
+		if key == "python" or only != "":
 			seconds = (Time.get_ticks_msec() - started) / 1000.0
-			if item[1] == "Verified":
+			if key == "python" and item[1] == "Verified":
 				item[3] = python_source
 		else:
 			started = Time.get_ticks_msec() - roundi(seconds * 1000)
@@ -1257,22 +1275,6 @@ func _row_divider(item: TreeItem) -> Rect2:
 	return Rect2(inset, row.end.y - 1, dependencies.size.x - 2 * inset, 1)
 
 
-func _hover_rect(item: TreeItem) -> Rect2:
-	var row := dependencies.get_item_area_rect(item, 0)
-	var height := row.size.y - (1 if item.get_next() != null else 0)
-	return Rect2(0, row.position.y, dependencies.size.x, height)
-
-
-func _shape_hover(item: TreeItem) -> void:
-	var radius := header_box.corner_radius_top_left
-	var upper := radius if item.get_prev() == table_header else 0
-	var lower := radius if item.get_next() == null else 0
-	hover_box.corner_radius_top_left = upper
-	hover_box.corner_radius_top_right = upper
-	hover_box.corner_radius_bottom_left = lower
-	hover_box.corner_radius_bottom_right = lower
-
-
 func _draw_automatic(key: String, font: Font, pixels: int, ink: Color) -> void:
 	var rect := _preview_rect(rows[key])
 	var base := roundf(rect.get_center().y + (font.get_ascent(pixels) - font.get_descent(pixels)) / 2)
@@ -1303,8 +1305,6 @@ func _draw_table() -> void:
 	for item in rows.values():
 		if item.get_next() != null:
 			dependencies.draw_rect(_row_divider(item), guide)
-	if hovered:
-		dependencies.draw_style_box(hover_box, _hover_rect(hovered))
 	var font := dependencies.get_theme_font("font")
 	var size := dependencies.get_theme_font_size("font_size")
 	var ink := dependencies.get_theme_color("font_color")
@@ -1336,12 +1336,9 @@ func _style_table(theme: Theme) -> void:
 	header_box.set_corner_radius_all(roundi(5 * scale))
 	table_body.add_theme_stylebox_override("panel", header_box.duplicate())
 	header_box.bg_color = base.darkened(0.32 if ink.get_luminance() > 0.45 else 0.20)
-	if hovered:
-		_shape_hover(hovered)
-	hover_box.bg_color = Color(theme.get_color("accent_color", "Editor"), 0.18)
 	for col in range(4):
 		table_header.set_custom_color(col, Color.TRANSPARENT)
-	# Hover is handled across the whole row, with no persistent selection.
+	# Only buttons provide hover feedback.
 	for style in ["hovered", "hovered_dimmed", "selected", "selected_focus", "cursor", "cursor_unfocused"]:
 		dependencies.add_theme_stylebox_override(style, StyleBoxEmpty.new())
 	dependencies.add_theme_constant_override("draw_guides", 0)
@@ -1544,7 +1541,7 @@ func _apply_spacing(layout: VBoxContainer) -> void:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup  ·  0.1.9.0"
+	window.title = "C++ Setup  ·  0.1.9.1"
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().accessibility_description = "Close this window without stopping the build."
 	window.exclusive = false
@@ -1740,7 +1737,7 @@ func _begin(target_key := "") -> void:
 		if target_key == "" and entry["class"] == "CppHello":
 			status.text = "A project script already uses the name CppHello."
 			return
-	_stop_audit()
+	_stop_audit(target_key)
 	var settings := EditorInterface.get_editor_settings()
 	_inventory(true, target_key)
 	for key in choices:
@@ -1766,15 +1763,22 @@ func _begin(target_key := "") -> void:
 	retried_wheel = false
 	downloaded_this_run = false
 	stopped_at = 0
-	active = "python"
+	active = "python" if only == "" else only
 	started = Time.get_ticks_msec()
 	python_source = "Installed"
-	output.text = "Checking Python…\n"
+	output.text = "Checking %s…\n" % packages[active].label
 	for key in pending:
 		if only != "" and only != key:
 			continue
 		_append_terminal("Install destination for %s  •  %s\n" % [DEPS[key], choices[key]])
-	_state("python", "Checking", "", 0.0)
+	_state(active, "Checking", "", 0.0)
+	if only not in ["", "python"]:
+		python = _identity_file("python")
+		if python.is_empty():
+			_finish("Choose a working Python installation first.")
+			return
+		_launch()
+		return
 	if pending.has("python") and only in ["", "python"]:
 		python = str(choices.python).path_join("python.exe")
 		_bootstrap()
@@ -1918,10 +1922,12 @@ func _launch() -> void:
 		"--cache", cache, "--job", job, "--godot", OS.get_executable_path()])
 	if only != "":
 		args.append_array(["--only", only])
+		if only == "compiler" and selected_versions.compiler == "auto" and OS.get_name() == "Windows":
+			args.append_array(["--compiler-version", "default"])
 	if offline.button_pressed:
 		args.append("--offline")
 	for key in selected_versions:
-		if selected_versions[key] != "auto":
+		if (only == "" or only == key) and selected_versions[key] not in ["auto", "local"]:
 			args.append_array(["--" + key + "-version", selected_versions[key]])
 	for key in ["sdk", "scons"]:
 		if choices.has(key):
@@ -1969,6 +1975,8 @@ func _process(delta: float) -> void:
 	if timer < 0.075:
 		return
 	timer = 0.0
+	if active != "":
+		rows[active].set_text(2, "%.2f s" % ((Time.get_ticks_msec() - started) / 1000.0))
 	if probe_marker != "":
 		_poll_python()
 		return
@@ -2033,8 +2041,9 @@ func _worker_exit() -> void:
 			stopped_at = 0
 			next_batch = 0
 			seen = 0
-			active = "python"
-			started = Time.get_ticks_msec()
+			active = "python" if only == "" else only
+			if only == "":
+				started = Time.get_ticks_msec()
 			_launch()
 			return
 	_finish("Worker exited during %s. See the job folder above." % DEPS.get(active, "build"))
@@ -2106,14 +2115,11 @@ func _finish(message: String) -> void:
 		active = ""
 	_read_terminal()
 	# A failed first build discards its staging tree, including the temporary SDK.
-	if rows.sdk.get_metadata(1) == "Downloaded" and not DirAccess.dir_exists_absolute(folders.get("sdk", "")):
+	if only == "" and rows.sdk.get_metadata(1) == "Downloaded" and not DirAccess.dir_exists_absolute(folders.get("sdk", "")):
 		_inventory(true, "sdk")
 	pid = -1
 	scanning = false
 	downloading = false
 	_set_busy(false)
-	var completed_row := only
 	only = ""
-	if completed_row != "" and (completed_row == "python" or rows.compiler.get_metadata(1) == "Checking" or rows.scons.get_metadata(1) == "Checking"):
-		_audit()
 	status.text = message

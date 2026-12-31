@@ -186,19 +186,7 @@ func _test_rows() -> bool:
 			dependencies.gui_input.emit(motion)
 			if item.get_text_alignment(col) != HORIZONTAL_ALIGNMENT_LEFT or table_header.get_text_alignment(col) != HORIZONTAL_ALIGNMENT_LEFT:
 				return false
-			var highlight := _hover_rect(item)
-			var above := _row_divider(item.get_prev())
-			var below := _row_divider(item)
-			if col > 0 and _cell_rect(table_header, col).position.x != cell.position.x + gap / 2:
-				return false
-			if highlight.position.y != above.end.y or highlight.end.y != (below.position.y if item.get_next() != null else dependencies.size.y):
-				return false
-			if highlight.position.x != 0 or highlight.end.x != dependencies.size.x or not highlight.has_point(cell.get_center()):
-				return false
-			var radius := header_box.corner_radius_top_left
-			if hover_box.corner_radius_top_left != (radius if item == rows.python else 0) or hover_box.corner_radius_bottom_right != (radius if item == rows.scons else 0):
-				return false
-			if hovered != item or not is_equal_approx(hover_box.bg_color.a, 0.18):
+			if hovered != item or not dependencies.get_theme_stylebox("hovered") is StyleBoxEmpty:
 				return false
 			click.position = motion.position
 			click.double_click = false

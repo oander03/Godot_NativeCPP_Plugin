@@ -36,7 +36,7 @@ func _process(delta: float) -> void:
 				for key in ["sdk", "scons"]:
 					var menu: PopupMenu = plugin.version_buttons[key].get_popup()
 					menu.index_pressed.emit(menu.item_count - 1)
-					if not menu.is_item_checked(menu.item_count - 1) or plugin.rows[key].get_text(0) != menu.get_item_text(menu.item_count - 1):
+					if plugin.selected_versions[key] != menu.get_item_metadata(menu.item_count - 1) or plugin.rows[key].get_text(0) != menu.get_item_text(menu.item_count - 1):
 						get_tree().quit(21)
 						return
 				print("VERSIONS_OK")

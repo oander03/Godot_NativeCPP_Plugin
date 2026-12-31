@@ -539,13 +539,14 @@ class Job:
             raise ValueError("Use Python 3.9+ on x86_64.")
         if not (sys.platform == "linux" or WIN):
             raise ValueError("v0.1 targets Windows and Linux.")
-        label = "Python " + platform.python_version()
-        if getattr(self.opt, "python_version", None) and label != PACKAGES["python"]["label"]:
-            raise ValueError(f"Expected {PACKAGES['python']['label']}, found {label}.")
-        publish_file(self.opt.job / "python.name", label.encode())
-        self.event("Verified", "Installed", Path(sys.executable).parent)
-        self.active = None
-        self.say(f"Python     {sys.version.split()[0]}  •  {sys.executable}")
+        if self.active == "python":
+            label = "Python " + platform.python_version()
+            if getattr(self.opt, "python_version", None) and label != PACKAGES["python"]["label"]:
+                raise ValueError(f"Expected {PACKAGES['python']['label']}, found {label}.")
+            publish_file(self.opt.job / "python.name", label.encode())
+            self.event("Verified", "Installed", Path(sys.executable).parent)
+            self.active = None
+            self.say(f"Python     {sys.version.split()[0]}  •  {sys.executable}")
         if getattr(self.opt, "inspect", False):
             # Only probe explicit paths. Never enter install/repair or build code.
             for key, path, test in (("compiler", self.opt.compiler, self.compiler),
@@ -554,16 +555,8 @@ class Job:
                     continue
                 self.check()
                 self.begin(key)
-                try:
-                    test()
-                except InterruptedError:
-                    raise
-                except Exception as error:
-                    self.say(f"{key}: {error}")
-                    self.event("Unverified", "Failed")
-                    self.active = None
-                else:
-                    self.verified(path)
+                test()
+                self.verified(path)
             return
         only = getattr(self.opt, "only", None)
         if only:
@@ -644,7 +637,8 @@ def main():
             with (opt.job / "output.log").open("w", encoding="utf-8", buffering=1) as log:
                 job = Job(opt, log)
                 try:
-                    job.begin("python")
+                    if opt.only in (None, "python") and not (opt.inspect and (opt.compiler or opt.scons)):
+                        job.begin("python")
                     job.execute()
                     status = "ok"
                 except Exception as error:

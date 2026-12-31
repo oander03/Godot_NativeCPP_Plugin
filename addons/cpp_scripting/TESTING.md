@@ -1,3 +1,7 @@
+# v0.1.9.1 implementation notes
+
+Godot 4.8 headless on Linux and all 30 worker tests passed. A separate menu test enabled the Windows catalog in a disposable Linux project. Local GCC 14.2.0 remained selectable after switching to the GCC package. Both cached and online SCons installs updated only their own timer and stopped after verification. The disposable editor printed a debugger-detach warning on shutdown after the checks passed. Native Windows testing remains outstanding.
+
 # v0.1.9.0 implementation notes
 
 Godot 4.8 on Linux passed the default and older builds, registration, live output and game launches after removing the addon. For the older pair, set CPP_TEST_OLDER=1 before running tests/smoke.py. The test selects godot-cpp 4.4.1 and SCons 4.8.1 through the menus. The 30 worker tests passed. A separate SCons check compiled 65 objects, then scheduled zero with the same compiler ID and 65 after switching IDs in dry runs.
