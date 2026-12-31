@@ -1,3 +1,7 @@
+# v0.1.9.2 implementation notes
+
+Godot 4.8 on Linux reproduced the missing godot-cpp path on 0.1.9.1. The regression test switches releases and checks the restored folder and Build availability. The offline toolbar build, game launch without the addon, dialog checks and 30 Python tests passed. A separate check opened the popup and cancelled both an initial probe and an active compilation. Godot logged a debugger detach message on shutdown after the cancellation checks passed. Native Windows appearance remains untested.
+
 # v0.1.9.1 implementation notes
 
 Godot 4.8 headless on Linux and all 30 worker tests passed. A separate menu test enabled the Windows catalog in a disposable Linux project. Local GCC 14.2.0 remained selectable after switching to the GCC package. Both cached and online SCons installs updated only their own timer and stopped after verification. The disposable editor printed a debugger-detach warning on shutdown after the checks passed. Native Windows testing remains outstanding.

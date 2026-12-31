@@ -48,14 +48,14 @@ func _test_dialog() -> void:
 						return
 					bottom = rect.end.y
 			var close := window.get_ok_button().get_global_rect()
-			if rescan.disabled != running or cancel.visible != running:
+			if rescan.disabled != running or (build_button.accessibility_name == "Cancel") != running:
 				get_tree().quit(24)
 				return
 			var panel := dependencies.get_theme_stylebox("panel") as StyleBoxFlat
 			if panel.border_width_bottom + panel.border_width_top + panel.border_width_left + panel.border_width_right != 0 or rows.scons.get_next() != null:
 				get_tree().quit(16)
 				return
-			if cancel.visible and close.intersects(cancel.get_global_rect()):
+			if close.intersects(build_button.get_global_rect()):
 				get_tree().quit(15)
 				return
 			if close.position.y - bottom != gap:
@@ -231,7 +231,7 @@ func _test_feedback() -> bool:
 	var line := separator.get_theme_stylebox("separator") as StyleBoxLine
 	if not line or line.thickness != 1 or line.color.a <= 0:
 		return false
-	for field in [window.get_ok_button(), cancel]:
+	for field in [window.get_ok_button()]:
 		if not field.tooltip_text.is_empty() or field.has_meta("hint"):
 			return false
 	var buttons := offline.get_parent().get_children()

@@ -62,7 +62,30 @@ func _process(delta: float) -> void:
 					if not plugin.pending.has(key) or not plugin._visible_path(key).contains(base):
 						get_tree().quit(14)
 						return
-			plugin._build_project()
+			phase = 6
+		6, 7, 8:
+			if plugin.busy or not plugin.audits.is_empty():
+				return
+			if phase < 8:
+				var dep := "sdk" if phase == 6 else "scons"
+				if plugin.rows[dep].get_metadata(1) in ["Downloaded", "Update Available"] and plugin.folders.get(dep, "") != "":
+					phase += 1
+					return
+				if not plugin.build_button.disabled:
+					get_tree().quit(25)
+					return
+				plugin.actions[dep].pressed.emit()
+				phase += 1
+				return
+			var sdk_path: String = plugin.folders.sdk
+			var original: String = plugin.selected_versions.sdk
+			plugin._select_version("sdk", "auto" if original == "4.4.1" else "4.4.1")
+			plugin._select_version("sdk", original)
+			if plugin.build_button.disabled or plugin.folders.sdk != sdk_path:
+				push_error("SDK path or build readiness lost after version switch")
+				get_tree().quit(26)
+				return
+			plugin.build_button.pressed.emit()
 			phase = 1
 		1:
 			if plugin.busy:
@@ -102,7 +125,7 @@ func _process(delta: float) -> void:
 				print("DEPENDENCY ", row.get_text(0), " ", row.get_metadata(1), " ", row.get_text(2), " ", row.get_text(3))
 				var folder: String = plugin._folder(row)
 				print("FOLDER ", key, " ", folder)
-				if not DirAccess.dir_exists_absolute(folder) or folder.contains(".cpp-"):
+				if not DirAccess.dir_exists_absolute(folder) or folder.contains(".cpp-setup-"):
 					get_tree().quit(9)
 					return
 				if row.get_metadata(1) not in ["Downloaded", "Update Available"] or not row.get_text(2).ends_with(" s"):

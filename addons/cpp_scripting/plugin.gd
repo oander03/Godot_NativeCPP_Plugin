@@ -1,7 +1,6 @@
 @tool
 extends EditorPlugin
 
-const BUILD_MENU := "Build C++ Project"
 const MENU := "Set Up C++…"
 const BASE := "res://addons/cpp_scripting/"
 const EXT := "res://native_game/game.gdextension"
@@ -18,13 +17,14 @@ var button_icons := {}
 var status: Label
 var output: TextEdit
 var progress: ProgressBar
-var cancel: Button
+var build_button: Button
 var offline: Button
 var rescan: Button
 var downloaded_this_run := false
 var folders := {}
 var folder_buttons := {}
 var choices := {}
+var sdk_paths := {}
 var pending := {}
 var picking := ""
 var proposed := ""
@@ -117,6 +117,7 @@ func _load_versions() -> void:
 	default_api = api_hash
 	versions = JSON.parse_string(FileAccess.get_file_as_string(BASE + "versions.json"))
 	var settings := EditorInterface.get_editor_settings()
+	sdk_paths = settings.get_project_metadata(CACHE_KEY, "sdk_paths", {}).duplicate()
 	local_tools = settings.get_project_metadata(CACHE_KEY, "local_tools", {}).duplicate(true)
 	var saved: Dictionary = settings.get_project_metadata(CACHE_KEY, "versions", {})
 	identities = settings.get_project_metadata(CACHE_KEY, "identities", {}).duplicate()
@@ -173,7 +174,7 @@ func _make_versions(key: String) -> void:
 	button.mouse_filter = Control.MOUSE_FILTER_STOP
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	button.tooltip_text = "Choose a version for " + DEPS[key]
-	button.mouse_entered.connect(_hide_row_tip)
+	_connect_tip(button)
 	var menu := button.get_popup()
 	menu.about_to_popup.connect(_populate_versions.bind(key))
 	menu.index_pressed.connect(func(index: int):
@@ -222,6 +223,8 @@ func _select_version(key: String, id: String) -> void:
 	if id == selected_versions[key] and id != "auto" and not choices.has(key):
 		return
 	_keep_local(key)
+	if key == "sdk" and choices.has(key) and not pending.has(key) and folders.get(key, "") == choices[key]:
+		sdk_paths[packages.sdk.folder] = choices[key]
 	_apply_version(key, id)
 	if id == "local":
 		_set_choice(key, str(local_tools[key][0]).get_base_dir(), false, true)
@@ -341,6 +344,9 @@ func _action_state(key: String) -> void:
 		button.add_theme_stylebox_override(mode, tile)
 		var suffix: String = "" if mode == "normal" else "_" + mode
 		button.add_theme_color_override("font" + suffix + "_color", palette[1])
+	if state in ["Checking", "Downloading", "Unpacking"] and is_instance_valid(offline):
+		button.add_theme_stylebox_override("disabled", offline.get_theme_stylebox("pressed"))
+		button.add_theme_color_override("font_disabled_color", EditorInterface.get_editor_theme().get_color("accent_color", "Editor"))
 
 
 func _install_row(key: String) -> void:
@@ -430,6 +436,7 @@ func _audit(key := "") -> void:
 			if not ok:
 				_append_terminal("\n%s failed its check. See %s\n" % [DEPS[key], directory])
 			audits.erase(key)
+			_refresh_build()
 			return
 		rows[key].set_text(2, "%.2f s" % seconds)
 		await get_tree().create_timer(0.075).timeout
@@ -482,6 +489,7 @@ func _dependencies(layout: VBoxContainer) -> void:
 	dependencies.gui_input.connect(_table_input)
 	dependencies.mouse_exited.connect(_hover.bind(null))
 	window.visibility_changed.connect(_hover.bind(null))
+	_refresh_build()
 	window.focus_exited.connect(_hover.bind(null))
 	window.mouse_exited.connect(_hover.bind(null))
 	var root := dependencies.create_item()
@@ -525,6 +533,8 @@ func _make_picker() -> void:
 	picker.custom_action.connect(func(action):
 		if action == "auto":
 			picker.hide()
+			if picking == "sdk":
+				sdk_paths.erase(packages.sdk.folder)
 			_set_choice(picking, "", false)
 	)
 	picker.dir_selected.connect(_choose_directory)
@@ -670,6 +680,9 @@ func _save_choices() -> void:
 		saved.erase(key)
 	var settings := EditorInterface.get_editor_settings()
 	settings.set_project_metadata(CACHE_KEY, "versions", selected_versions.duplicate())
+	if saved.has("sdk") and folders.get("sdk", "") == saved.sdk:
+		sdk_paths[packages.sdk.folder] = saved.sdk
+	settings.set_project_metadata(CACHE_KEY, "sdk_paths", sdk_paths.duplicate())
 	settings.set_project_metadata(CACHE_KEY, "selected_folders", saved)
 	settings.set_project_metadata(CACHE_KEY, "bin", "" if choices.has("compiler") else _clean_path(custom_bin))
 	settings.set_project_metadata(CACHE_KEY, "python", "" if choices.has("python") else _clean_path(custom_python))
@@ -1025,6 +1038,7 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 		display = "Unpacking"
 	item.set_metadata(1, display)
 	_style_status(item)
+	_refresh_build()
 	item.set_text(2, "—" if seconds < 0 else ("<0.01 s" if seconds < 0.005 else "%.2f s" % seconds))
 	_update_preview(key)
 	if pending.has(key):
@@ -1098,9 +1112,20 @@ func _inventory(reset := false, only := "") -> void:
 			continue
 		var check_start := Time.get_ticks_usec()
 		alternatives.erase(key)
+		var restored_sdk := false
+		if key == "sdk" and not choices.has(key):
+			# Standalone installs precede native_game. Pass their path to the worker too.
+			var native := _sdk_path()
+			var hidden := ProjectSettings.globalize_path("res://.cpp-deps").path_join(native.get_file())
+			for candidate in [sdk_paths.get(packages.sdk.folder, ""), native, hidden]:
+				if candidate is String and candidate.is_absolute_path() and _matches(key, candidate):
+					restored_sdk = true
+					if candidate != native:
+						choices.sdk = candidate
+					break
 		if choices.has(key):
 			var selected: String = choices[key]
-			var valid := _matches(key, selected)
+			var valid := restored_sdk or _matches(key, selected)
 			if not reset and valid and folders.get(key, "") == selected and rows[key].get_text(2) != "—":
 				continue
 			folders[key] = selected if valid else ""
@@ -1151,7 +1176,7 @@ func _inventory(reset := false, only := "") -> void:
 			"sdk", "scons":
 				var base := _sdk_path() if key == "sdk" else cached
 				uncertain = uncertain or DirAccess.dir_exists_absolute(base)
-				if _matches(key, base):
+				if restored_sdk or _matches(key, base):
 					folder = base
 		var row: TreeItem = rows[key]
 		if not reset and row.get_text(2) != "—" and row.get_metadata(1) == "Not Responding" and previous == folder and folder != "":
@@ -1221,14 +1246,12 @@ func _enter_tree() -> void:
 	request.request_completed.connect(_download_done)
 	_create_window()
 	add_tool_menu_item(MENU, _open)
-	add_tool_menu_item(BUILD_MENU, _build_project)
 	set_process(false)
 
 
 func _exit_tree() -> void:
 	_stop_audit()
 	remove_tool_menu_item(MENU)
-	remove_tool_menu_item(BUILD_MENU)
 	if busy:
 		_cancel()
 	set_process(false)
@@ -1347,8 +1370,7 @@ func _style_table(theme: Theme) -> void:
 
 # Center the caption in the space remaining after the icon.
 func _align_button(button: Button) -> void:
-	if button != cancel:
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.accessibility_name = button.text
 	var content := HBoxContainer.new()
 	content.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1425,6 +1447,17 @@ func _style_row_tip(theme: Theme, accent: Color, dark: bool) -> void:
 	panel.content_margin_right = panel.content_margin_left
 	panel.content_margin_top = roundf(6 * scale)
 	panel.content_margin_bottom = panel.content_margin_top
+	for selector in version_buttons.values():
+		var popup: PopupMenu = selector.get_popup()
+		var frame := panel.duplicate() as StyleBoxFlat
+		frame.shadow_size = 0
+		popup.transparent_bg = true
+		popup.add_theme_stylebox_override("panel", frame)
+		var popup_theme := Theme.new()
+		popup_theme.set_stylebox("panel", "TooltipPanel", panel)
+		popup_theme.set_color("font_color", "TooltipLabel", ink)
+		popup_theme.set_font_size("font_size", "TooltipLabel", roundi(theme.get_font_size("main_size", "EditorFonts") * 0.93))
+		popup.theme = popup_theme
 	row_tip.theme = theme
 	row_tip.add_theme_stylebox_override("panel", panel)
 	tip_icon.texture = theme.get_icon("Folder", "EditorIcons")
@@ -1458,7 +1491,7 @@ func _refresh_theme() -> void:
 		"sdk": Color("7fd3ee") if dark else Color("087493"),
 		"scons": Color("bca5ff") if dark else Color("7446b7"),
 	}
-	for button: Button in offline.get_parent().get_children() + [cancel]:
+	for button: Button in offline.get_parent().get_children():
 		var content := button.get_child(0) as HBoxContainer
 		var icon := content.get_child(0) as TextureRect
 		var caption := content.get_child(1) as Label
@@ -1474,21 +1507,13 @@ func _refresh_theme() -> void:
 		var font := button.get_theme_font("font")
 		var font_size := button.get_theme_font_size("font_size")
 		var reserve := icon.texture.get_width() + content.get_theme_constant("separation")
-		if button != cancel:
-			var available := floorf((window.size.x - 4 * roundf(5 * scale) - 3 * offline.get_parent().get_theme_constant("separation")) / 4) - reserve - 2 * content.offset_left
-			while font_size > roundi(11 * scale) and font.get_string_size("Project Files", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > available:
-				font_size -= 1
-			caption.add_theme_font_size_override("font_size", font_size)
+		var available := floorf((window.size.x - 4 * roundf(5 * scale) - 3 * offline.get_parent().get_theme_constant("separation")) / 4) - reserve - 2 * content.offset_left
+		while font_size > roundi(11 * scale) and font.get_string_size("Open Cache", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > available:
+			font_size -= 1
+		caption.add_theme_font_size_override("font_size", font_size)
 		minimum.x = reserve + ceilf(font.get_string_size(caption.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x)
 		minimum.x += 2 * content.offset_left
 		minimum.y += button.get_theme_stylebox("normal").get_minimum_size().y
-		if button == cancel:
-			minimum.x += roundf(8 * scale)
-			# AcceptDialog resets custom button widths. Reserve space in the native style too.
-			var normal := theme.get_stylebox("normal", "Button").duplicate() as StyleBox
-			normal.content_margin_left = ceilf(minimum.x / 2)
-			normal.content_margin_right = normal.content_margin_left
-			button.add_theme_stylebox_override("normal", normal)
 		button.custom_minimum_size = minimum
 	for key in rows:
 		var item: TreeItem = rows[key]
@@ -1519,7 +1544,7 @@ func _refresh_theme() -> void:
 	output.add_theme_font_size_override("font_size", theme.get_font_size(face + "_size", "EditorFonts"))
 	status.add_theme_color_override("font_color", theme.get_color("accent_color", "Editor"))
 	for button in button_icons:
-		if button.get_parent() != offline.get_parent() and button != cancel:
+		if button.get_parent() != offline.get_parent():
 			button.icon = theme.get_icon(button_icons[button], "EditorIcons")
 
 
@@ -1541,7 +1566,7 @@ func _apply_spacing(layout: VBoxContainer) -> void:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup  ·  0.1.9.1"
+	window.title = "C++ Setup  ·  0.1.9.2"
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().accessibility_description = "Close this window without stopping the build."
 	window.exclusive = false
@@ -1588,15 +1613,12 @@ func _create_window() -> void:
 	open_cache.tooltip_text = "View downloaded tools and build logs."
 	open_cache.pressed.connect(_open_cache)
 	row.add_child(open_cache)
-	var open_project := Button.new()
-	open_project.text = "Project Files"
-	open_project.tooltip_text = "Open your C++ source folder. Before setup, this opens the project folder."
-	button_icons[open_project] = "Script"
-	open_project.pressed.connect(func():
-		var path := ProjectSettings.globalize_path("res://native_game")
-		OS.shell_open(path if DirAccess.dir_exists_absolute(path) else ProjectSettings.globalize_path("res://"))
-	)
-	row.add_child(open_project)
+	build_button = Button.new()
+	build_button.text = "Build"
+	build_button.disabled = true
+	button_icons[build_button] = "Play"
+	build_button.pressed.connect(_build_project)
+	row.add_child(build_button)
 	for button: Button in row.get_children():
 		_align_button(button)
 	# Respect exact tool paths saved by previous releases until the picker changes them.
@@ -1634,18 +1656,9 @@ func _create_window() -> void:
 	output.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	output.custom_minimum_size.y = 50 * EditorInterface.get_editor_scale()
 	layout.add_child(output)
-	cancel = Button.new()
-	cancel.text = "Cancel build"
-	cancel.accessibility_description = "Stop the current download or build."
-	button_icons[cancel] = "Stop"
-	var footer := window.get_ok_button().get_parent()
-	footer.add_child(cancel)
-	footer.move_child(cancel, window.get_ok_button().get_index())
-	cancel.pressed.connect(_cancel)
-	cancel.visible = false
-	_align_button(cancel)
 	for button in row.get_children() + [copy]:
 		_connect_tip(button)
+	_refresh_build()
 	window.focus_exited.connect(_hide_row_tip)
 	window.visibility_changed.connect(_hide_row_tip)
 	var refresh := func():
@@ -1655,9 +1668,37 @@ func _create_window() -> void:
 	layout.theme_changed.connect(refresh)
 
 
+func _ready_to_build() -> bool:
+	if not audits.is_empty() or not pending.is_empty() or not alternatives.is_empty():
+		return false
+	for key in DEPS:
+		if folders.get(key, "") == "" or rows[key].get_metadata(1) not in ["Downloaded", "Update Available"]:
+			return false
+	return true
+
+
+func _refresh_build() -> void:
+	if not is_instance_valid(build_button):
+		return
+	var caption := "Cancel" if busy else "Build"
+	var hint := "Cancel the current operation." if busy else "Build and verify the C++ project."
+	build_button.disabled = (stopping or scanning) if busy else not _ready_to_build()
+	if build_button.disabled:
+		hint = "Finishing…" if busy else "Install and check all dependencies to enable Build."
+	build_button.accessibility_name = caption
+	build_button.accessibility_description = hint
+	build_button.set_meta("hint", hint)
+	button_icons[build_button] = "Stop" if busy else "Play"
+	var content := build_button.get_child(0)
+	content.get_child(1).text = caption
+	content.get_child(0).texture = EditorInterface.get_editor_theme().get_icon(button_icons[build_button], "EditorIcons")
+
+
 func _build_project() -> void:
-	_open()
-	if not busy:
+	if busy:
+		if not stopping and not scanning:
+			_cancel()
+	elif _ready_to_build():
 		_begin()
 
 
@@ -1668,7 +1709,7 @@ func _open() -> void:
 		_inventory(true)
 		_audit()
 		if output.text.is_empty():
-			status.text = "Build from Project → Tools → Build C++ Project."
+			status.text = "Build is available once all dependencies are ready."
 			if GDExtensionManager.is_extension_loaded(EXT) and ClassDB.can_instantiate(&"CppHello"):
 				status.text = "CppHello is ready."
 			output.text = "Project    %s\nCache     %s" % [ProjectSettings.globalize_path("res://native_game"), cache]
@@ -1706,8 +1747,7 @@ func _set_busy(value: bool) -> void:
 	for key in actions:
 		_action_state(key)
 	rescan.disabled = value
-	cancel.visible = value
-	cancel.disabled = false
+	_refresh_build()
 	progress.visible = value
 	progress.indeterminate = value
 	for button in folder_buttons.values() + version_buttons.values():
@@ -1740,6 +1780,9 @@ func _begin(target_key := "") -> void:
 	_stop_audit(target_key)
 	var settings := EditorInterface.get_editor_settings()
 	_inventory(true, target_key)
+	if target_key == "" and not _ready_to_build():
+		status.text = "Check missing dependencies before building."
+		return
 	for key in choices:
 		if target_key != "" and key != target_key:
 			continue
@@ -1753,7 +1796,6 @@ func _begin(target_key := "") -> void:
 		status.text = "Cannot create job folder in " + cache
 		return
 	only = target_key
-	cancel.text = "Cancel build" if only == "" else "Cancel"
 	elapsed = 0
 	stopping = false
 	next_batch = 0
@@ -2058,8 +2100,8 @@ func _register() -> void:
 	# Let the editor discover the descriptor. An explicit load here would race
 	# its scan and could leave fresh game processes without this extension.
 	pid = -1
-	cancel.visible = false
 	scanning = true
+	_refresh_build()
 	scan_started = false
 	elapsed = 0.0
 	status.text = "Loading the extension…"
@@ -2093,7 +2135,7 @@ func _poll_registration() -> void:
 
 func _cancel() -> void:
 	stopping = true
-	cancel.disabled = true
+	_refresh_build()
 	if probe_marker != "":
 		_poll_python()
 	elif downloading:
@@ -2105,6 +2147,8 @@ func _cancel() -> void:
 		if marker:
 			marker.close()
 		else:
+			stopping = false
+			_refresh_build()
 			status.text = "Unable to write cancellation request in " + job
 
 
@@ -2114,6 +2158,9 @@ func _finish(message: String) -> void:
 		_state(active, "Unverified", "Cancelled" if stopping else "Failed", (Time.get_ticks_msec() - started) / 1000.0)
 		active = ""
 	_read_terminal()
+	if stopping and only == "":
+		# A cancelled probe does not invalidate a previously usable toolchain.
+		_inventory(true)
 	# A failed first build discards its staging tree, including the temporary SDK.
 	if only == "" and rows.sdk.get_metadata(1) == "Downloaded" and not DirAccess.dir_exists_absolute(folders.get("sdk", "")):
 		_inventory(true, "sdk")
