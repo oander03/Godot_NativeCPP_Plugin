@@ -69,6 +69,9 @@ func _test_dialog() -> void:
 				var rect := (button as Button).get_global_rect()
 				var content := button.get_child(0) as HBoxContainer
 				var group := content.get_child(1).get_global_rect() as Rect2
+				if content.get_child(0).get_global_rect().position.x - rect.position.x != roundf(8 * EditorInterface.get_editor_scale()):
+					get_tree().quit(25)
+					return
 				if content.get_child(0).get_global_rect().end.x >= group.position.x:
 					get_tree().quit(23)
 					return

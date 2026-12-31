@@ -752,7 +752,7 @@ func _refresh_theme() -> void:
 		var caption := content.get_child(1) as Label
 		icon.texture = _tool_icon("offline", theme.get_color("font_color", "Editor"), size) if button == offline else theme.get_icon(button_icons[button], "EditorIcons")
 		var scale := EditorInterface.get_editor_scale()
-		content.offset_left = roundf(5 * scale)
+		content.offset_left = roundf(8 * scale)
 		content.offset_right = -content.offset_left
 		content.add_theme_constant_override("separation", roundi(3 * scale))
 		caption.add_theme_color_override("font_color", Color.WHITE)
@@ -812,7 +812,7 @@ func _apply_spacing(layout: VBoxContainer, toolbar: HBoxContainer) -> void:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup  ·  0.1.7.2"
+	window.title = "C++ Setup  ·  0.1.7.3"
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().accessibility_description = "Close this window without stopping the build."
 	window.exclusive = false
@@ -954,7 +954,7 @@ func _open() -> void:
 				status.text = "CppHello is ready."
 			output.text = "Project    %s\nCache     %s" % [ProjectSettings.globalize_path("res://native_game"), cache]
 	var available := EditorInterface.get_base_control().get_viewport_rect().size
-	var preferred := Vector2(600, 560) * EditorInterface.get_editor_scale()
+	var preferred := Vector2(660, 560) * EditorInterface.get_editor_scale()
 	var target := Vector2i(preferred.min(available * 0.88))
 	# Leave space for the live log even with both tool paths open.
 	var compact := target.y < 505 * EditorInterface.get_editor_scale()
