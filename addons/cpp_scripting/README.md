@@ -1,4 +1,4 @@
-# C++ Scripting v0.1.7.0
+# C++ Scripting v0.1.7.1
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
@@ -25,7 +25,7 @@ The first build compiles the bindings. Later builds reuse object files. The tool
 
 A fresh setup prepares a temporary project inside the project root. It publishes native_game only after the compiled node passes a separate Godot load and method-call test. The editor then discovers game.gdextension through its own scan. Rebuilding an existing starter compiles into .staging and replaces the debug library after verification. Stop running games before building. Avoid concurrent builds in the same project. Cancelling during a download may take until the current network read finishes.
 
-**Plugin Files** opens the game folder. Its README explains the standard command-line build and how to extend the trimmed binding profile. Disable the plugin before deleting addons/cpp_scripting. Keep native_game and rebuild if needed. An unrelated native_game folder or modified descriptor is left for a manual build. A changed entry point, removed CppHello or missing greet() also calls for a manual build.
+**Project Files** opens the game folder. Its README explains the standard command-line build and how to extend the trimmed binding profile. Disable the plugin before deleting addons/cpp_scripting. Keep native_game and rebuild if needed. An unrelated native_game folder or modified descriptor is left for a manual build. A changed entry point, removed CppHello or missing greet() also calls for a manual build.
 
 The full compiler output is shown in the dialog. Find the full output.log under the cache's jobs folder. If compilation fails, fix the first compiler error and rerun. On Windows, close other editors and running games if the DLL is locked. First setup needs network access unless the cache has been provisioned. macOS, ARM, double-precision builds, MSVC setup and export automation are outside this version.
 
@@ -46,7 +46,7 @@ The installer follows your Godot editor theme, including fonts, colors, spacing 
 
 Hover over a dependency to highlight it. Click anywhere on a Downloaded row to open the folder containing the tool or bindings. The tooltip follows the pointer and says “Click to open folder location”. Missing and unverified rows have no folder action.
 
-Offline and Custom Paths stay highlighted while active. Open Cache and Plugin Files highlight only while pressed. Hover over any button for a short description.
+Offline and Custom Paths stay highlighted while active. Open Cache and Project Files highlight only while pressed. Hover over a toolbar button for a short description.
 
 The restart reminder only appears when a run downloads a new package and Godot needs to reload the extension. A cached rebuild can still leave the previous native library in the running editor. If you see the old behavior, reopen the project.
 
