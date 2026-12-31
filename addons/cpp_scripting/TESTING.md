@@ -1,4 +1,4 @@
-# v0.1.7.1 implementation notes
+# v0.1.7.2 implementation notes
 
 ## Scope and decisions
 

@@ -131,14 +131,14 @@ func _test_rows() -> bool:
 		for state in ["pressed", "hover_pressed"]:
 			if button.get_theme_color("font_" + state + "_color") != accent or button.get_theme_color("icon_" + state + "_color") != accent:
 				return false
-	var gap := _cell_rect(table_header, 0).position.y
+	var gap := 2 * maxf(1, roundf(EditorInterface.get_editor_scale()))
 	var edge := 0.0
 	for col in range(4):
 		var box := _cell_rect(table_header, col)
-		if box.position.x - edge != gap or box.position.y != gap or box.size.y != _cell_rect(table_header, 0).size.y:
+		if box.position.x - edge != (gap if col else 0.0) or box.position.y != 0 or box.size.y != _cell_rect(table_header, 0).size.y:
 			return false
 		edge = box.end.x
-	if dependencies.size.x - edge != gap or header_box.corner_radius_top_left <= 0:
+	if dependencies.size.x != edge or header_box.corner_radius_top_left <= 0:
 		return false
 	var reveals := []
 	reveal_folder = func(path, open_folder):
@@ -166,15 +166,23 @@ func _test_rows() -> bool:
 			var highlight := _hover_rect(item)
 			var above := _row_divider(item.get_prev())
 			var below := _row_divider(item)
-			if highlight.position.y - above.end.y != below.position.y - highlight.end.y or highlight.position.y <= above.end.y:
+			if col > 0 and _cell_rect(table_header, col).position.x != cell.position.x + gap / 2:
 				return false
-			if highlight.position.x != gap or highlight.end.x != dependencies.size.x - gap or not highlight.has_point(cell.get_center()):
+			if highlight.position.y != above.end.y or highlight.end.y != (below.position.y if item.get_next() != null else dependencies.size.y):
 				return false
-			if hover_box.corner_radius_top_left != header_box.corner_radius_top_left:
+			if highlight.position.x != 0 or highlight.end.x != dependencies.size.x or not highlight.has_point(cell.get_center()):
+				return false
+			var radius := header_box.corner_radius_top_left
+			if hover_box.corner_radius_top_left != (radius if item == rows.python else 0) or hover_box.corner_radius_bottom_right != (radius if item == rows.scons else 0):
 				return false
 			if hovered != item or not is_equal_approx(hover_box.bg_color.a, 0.18):
 				return false
 			click.position = motion.position
+			click.double_click = false
+			dependencies.gui_input.emit(click)
+			if not reveals.is_empty():
+				return false
+			click.double_click = true
 			dependencies.gui_input.emit(click)
 			if reveals.pop_back() != folder or dependencies.get_selected() != null:
 				return false
@@ -220,6 +228,8 @@ func _test_feedback() -> bool:
 				return false
 	var motion := InputEventMouseMotion.new()
 	offline.gui_input.emit(motion)
+	if row_tip.visible or tip_delay.is_stopped():
+		return false
 	await get_tree().create_timer(tip_delay.wait_time + 0.1).timeout
 	if not row_tip.visible or tip_label.text != offline.get_meta("hint"):
 		return false
@@ -228,10 +238,9 @@ func _test_feedback() -> bool:
 	_state("python", "Verified", "System")
 	motion.position = dependencies.get_item_area_rect(rows.python, 0).get_center()
 	dependencies.gui_input.emit(motion)
-	if row_tip.visible or tip_delay.is_stopped():
+	if not row_tip.visible or not tip_delay.is_stopped():
 		return false
-	await get_tree().create_timer(tip_delay.wait_time + 0.12).timeout
-	if not row_tip.visible or tip_label.text != "Click to open folder location":
+	if not row_tip.visible or tip_label.text != "Double-click to open folder location":
 		return false
 	if tip_label.get_line_count() != 1:
 		return false
@@ -253,10 +262,9 @@ func _test_feedback() -> bool:
 	folders.scons = long_path
 	_state("scons", "Verified", "Installed")
 	dependencies.gui_input.emit(motion)
-	await get_tree().create_timer(tip_delay.wait_time + 0.12).timeout
 	for frame in range(3):
 		await get_tree().process_frame
-	var fits := row_tip.visible and tip_label.text == "Click to open folder location" and Rect2(Vector2.ZERO, Vector2(window.size)).encloses(row_tip.get_global_rect())
+	var fits := row_tip.visible and tip_label.text == "Double-click to open folder location" and Rect2(Vector2.ZERO, Vector2(window.size)).encloses(row_tip.get_global_rect())
 	DirAccess.remove_absolute(long_path)
 	if not fits:
 		return false

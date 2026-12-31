@@ -1,4 +1,4 @@
-# C++ Scripting v0.1.7.1
+# C++ Scripting v0.1.7.2
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
@@ -44,7 +44,7 @@ The second command runs a real build in a temporary project. It downloads prereq
 
 The installer follows your Godot editor theme, including fonts, colors, spacing and icons. On short screens, the two Custom Paths fields sit side by side and the description is hidden to leave room for the build log.
 
-Hover over a dependency to highlight it. Click anywhere on a Downloaded row to open the folder containing the tool or bindings. The tooltip follows the pointer and says “Click to open folder location”. Missing and unverified rows have no folder action.
+Hover over a dependency to highlight it. Double-click anywhere on a Downloaded row to open the folder containing the tool or bindings. The tooltip follows the pointer and says “Double-click to open folder location”. Missing and unverified rows have no folder action.
 
 Offline and Custom Paths stay highlighted while active. Open Cache and Project Files highlight only while pressed. Hover over a toolbar button for a short description.
 

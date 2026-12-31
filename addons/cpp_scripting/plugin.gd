@@ -211,7 +211,7 @@ func _show_row_tip() -> void:
 	if _folder(hovered).is_empty():
 		_hide_row_tip()
 		return
-	_display_tip("Click to open folder location", EditorInterface.get_editor_theme().get_icon("Folder", "EditorIcons"))
+	_display_tip("Double-click to open folder location", EditorInterface.get_editor_theme().get_icon("Folder", "EditorIcons"))
 
 
 func _display_tip(text: String, icon: Texture2D) -> void:
@@ -259,6 +259,8 @@ func _hover(item: TreeItem) -> void:
 	if hovered == item:
 		return
 	hovered = item
+	if item:
+		_shape_hover(item)
 	dependencies.queue_redraw()
 	if not item:
 		_hide_row_tip()
@@ -276,9 +278,9 @@ func _table_input(event: InputEvent) -> void:
 		if hovered:
 			if row_tip.visible:
 				_position_row_tip()
-			elif tip_delay.is_stopped() and dependencies.mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND:
-				tip_delay.start()
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			elif dependencies.mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND:
+				_show_row_tip()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed and event.double_click:
 		_hide_row_tip()
 		var item := dependencies.get_item_at_position(event.position)
 		var path := _folder(item)
@@ -552,10 +554,10 @@ func _section_icon(parent: HBoxContainer) -> TextureRect:
 func _cell_rect(item: TreeItem, col: int) -> Rect2:
 	var cell := dependencies.get_item_area_rect(item, col)
 	var gap := dependencies.get_theme_stylebox("panel").content_margin_top
-	# Split the gap across neighbors, leaving a full inset at the outer edges.
-	var left := floorf(gap / 2) if col > 0 else gap - cell.position.x
-	var right := ceilf(gap / 2) if col < 3 else cell.end.x - dependencies.size.x + gap
-	return cell.grow_individual(-left, 0, -right, -gap)
+	var inset := maxf(1, roundf(gap / 4))
+	var left := cell.position.x + inset if col > 0 else 0.0
+	var right := cell.end.x - inset if col < 3 else dependencies.size.x
+	return Rect2(left, 0, right - left, cell.end.y - gap)
 
 
 func _row_divider(item: TreeItem) -> Rect2:
@@ -566,9 +568,18 @@ func _row_divider(item: TreeItem) -> Rect2:
 
 func _hover_rect(item: TreeItem) -> Rect2:
 	var row := dependencies.get_item_area_rect(item, 0)
-	var divider := _row_divider(item)
-	var padding := roundf(divider.position.x / 2)
-	return Rect2(divider.position.x, row.position.y + padding, divider.size.x, row.size.y - divider.size.y - 2 * padding)
+	var height := row.size.y - (1 if item.get_next() != null else 0)
+	return Rect2(0, row.position.y, dependencies.size.x, height)
+
+
+func _shape_hover(item: TreeItem) -> void:
+	var radius := header_box.corner_radius_top_left
+	var upper := radius if item.get_prev() == table_header else 0
+	var lower := radius if item.get_next() == null else 0
+	hover_box.corner_radius_top_left = upper
+	hover_box.corner_radius_top_right = upper
+	hover_box.corner_radius_bottom_left = lower
+	hover_box.corner_radius_bottom_right = lower
 
 
 func _draw_table() -> void:
@@ -577,8 +588,6 @@ func _draw_table() -> void:
 	# Keep native column geometry, but leave a transparent gap above the rows.
 	var top := dependencies.get_item_area_rect(rows.python, 0).position.y
 	table_body.offset_top = top
-	var gap := dependencies.get_theme_stylebox("panel").content_margin_top
-	dependencies.draw_style_box(header_box, Rect2(0, 0, dependencies.size.x, top - gap))
 	for item in rows.values():
 		if item.get_next() != null:
 			dependencies.draw_rect(_row_divider(item), guide)
@@ -589,8 +598,7 @@ func _draw_table() -> void:
 	var ink := dependencies.get_theme_color("font_color")
 	for col in range(4):
 		var rect := _cell_rect(table_header, col)
-		rect.position.y = 0
-		rect.size.y = top - gap
+		dependencies.draw_style_box(header_box, rect)
 		var x := dependencies.get_item_area_rect(table_header, col).position.x + dependencies.get_theme_constant("inner_item_margin_left")
 		var baseline := rect.get_center().y + (font.get_ascent(size) - font.get_descent(size)) / 2
 		dependencies.draw_string(font, Vector2(x, roundf(baseline)), table_header.get_text(col), table_header.get_text_alignment(col), rect.end.x - x, size, ink)
@@ -610,9 +618,11 @@ func _style_table(theme: Theme) -> void:
 	dependencies.add_theme_stylebox_override("panel", frame)
 	dependencies.add_theme_constant_override("inner_item_margin_left", roundi(8 * scale))
 	header_box.bg_color = base.darkened(0.15)
-	table_body.add_theme_stylebox_override("panel", header_box)
 	header_box.set_corner_radius_all(roundi(5 * scale))
-	hover_box.set_corner_radius_all(header_box.corner_radius_top_left)
+	table_body.add_theme_stylebox_override("panel", header_box.duplicate())
+	header_box.bg_color = base.darkened(0.32 if ink.get_luminance() > 0.45 else 0.20)
+	if hovered:
+		_shape_hover(hovered)
 	hover_box.bg_color = Color(theme.get_color("accent_color", "Editor"), 0.18)
 	for col in range(4):
 		table_header.set_custom_color(col, Color.TRANSPARENT)
@@ -802,7 +812,7 @@ func _apply_spacing(layout: VBoxContainer, toolbar: HBoxContainer) -> void:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup  ·  0.1.7.1"
+	window.title = "C++ Setup  ·  0.1.7.2"
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().accessibility_description = "Close this window without stopping the build."
 	window.exclusive = false
