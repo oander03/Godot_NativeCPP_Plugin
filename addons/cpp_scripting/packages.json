@@ -10,12 +10,14 @@
       "python312._pth",
       "_ssl.pyd",
       "_hashlib.pyd"
-    ]
+    ],
+    "label": "Python 3.12.10"
   },
   "compiler": {
     "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20250319/llvm-mingw-20250319-ucrt-x86_64.zip",
     "sha256": "990d407490dac9ef171a7d1f27b8c247d42543378d53454ef3f909947f7883ae",
-    "folder": "llvm-mingw-20250319-ucrt-x86_64"
+    "folder": "llvm-mingw-20250319-ucrt-x86_64",
+    "label": "LLVM-MinGW 20250319"
   },
   "scons": {
     "url": "https://files.pythonhosted.org/packages/45/92/50b739021983b131dcacd57aa8b04d31c5acc2e7e0eb4ed4a362f438c6b7/scons-4.9.1-py3-none-any.whl",
@@ -27,7 +29,8 @@
       "SCons/Script/__init__.py",
       "SCons/Script/Main.py",
       "SCons/Environment.py"
-    ]
+    ],
+    "label": "SCons 4.9.1"
   },
   "sdk": {
     "url": "https://codeload.github.com/godotengine/godot-cpp/zip/e83fd0904c13356ed1d4c3d09f8bb9132bdc6b77",
@@ -41,6 +44,7 @@
       "tools/godotcpp.py",
       "include/godot_cpp/godot.hpp",
       "src/godot.cpp"
-    ]
+    ],
+    "label": "godot-cpp 4.5"
   }
 }

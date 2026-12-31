@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import signal
 import stat
@@ -256,8 +257,12 @@ class Job:
             extract(archive, base, self.check,
                     sdk_root=PACKAGES["sdk"]["folder"] if name == "sdk" else None)
             if name == "compiler":
-                base /= PACKAGES[name]["folder"]
-            verify(base)
+                base /= PACKAGES[name].get("archive_root", PACKAGES[name]["folder"])
+            try:
+                verify(base)
+            except Exception:
+                self.validation_failed = True
+                raise
             if name == "sdk" or not managed:
                 (base / ".gdignore").touch()
             self.check()
@@ -329,16 +334,26 @@ class Job:
 
     @contextlib.contextmanager
     def build_script(self, root, sdk):
-        if sdk == root / "godot-cpp":
-            yield []
-            return
+        local = sdk == root / "godot-cpp"
         # Existing starters hard-code a relative SConscript. Adapt only this
         # invocation, leaving the user's SConstruct and local SDK untouched.
         source = (root / "SConstruct").read_text(encoding="utf-8")
         original = 'SConscript("godot-cpp/SConstruct")'
         if source.count(original) != 1:
+            if local:
+                yield []
+                return
             raise ValueError("Custom SConstruct detected. Use the project SDK or a manual build.")
         replacement = 'SConscript(' + ascii((sdk / "SConstruct").as_posix()) + ')'
+        if local:
+            replacement = original
+        if hasattr(self, "compiler_id") and "env = " + original in source:
+            # Import the same base environment as upstream, with a compiler-specific
+            # define in both the SDK and game object action signatures.
+            init = ('env = Environment(tools=["default"], PLATFORM="")\n'
+                    f'env.Append(CPPDEFINES=["CPP_SETUP_TOOL_{self.compiler_id}"])\n'
+                    'Export("env")\n')
+            source = source.replace("env = " + original, init + "env = " + original)
         with tempfile.NamedTemporaryFile(dir=root, prefix=".cpp-build-", suffix=".tmp",
                                          delete=False, mode="w", encoding="utf-8") as stream:
             script = Path(stream.name)
@@ -388,7 +403,19 @@ class Job:
                 self.env["PATH"] = original
                 self.say(f"Skipping {folder}: {error}")
                 return None
-            self.say(f"Compiler   {cxx}  ({triple})")
+            banner = subprocess.check_output([cxx, "--version"], timeout=8, env=self.env,
+                                             stdin=subprocess.DEVNULL).decode(errors="replace")
+            version = re.search(r"\d+\.\d+(?:\.\d+)?", banner.splitlines()[0])
+            family = "Clang" if "clang" in banner.lower() else "GCC"
+            label = family + " " + (version.group() if version else "unknown")
+            expected = PACKAGES["compiler"].get("expected")
+            if expected and label != expected:
+                raise ValueError(f"Unexpected compiler: {label}")
+            # SCons sees the same command name (g++) for different toolchains.
+            identity = f"{cxx}|{banner}|{triple}|{tools[0].stat().st_mtime_ns}"
+            self.compiler_id = hashlib.sha256(identity.encode()).hexdigest()[:16]
+            publish_file(self.opt.job / "compiler.name", label.encode())
+            self.say(f"{label}   {cxx}  ({triple})")
             self.origin = origin
             return folder
 
@@ -404,10 +431,10 @@ class Job:
         if self.opt.compiler:
             selected = probe(self.opt.compiler.resolve(), "Custom")
             if not selected:
-                raise ValueError("Custom compiler failed. Choose a compatible x86_64 GCC/MinGW bin directory or clear Custom Paths.")
+                raise ValueError("Custom compiler failed. Choose a compatible x86_64 GCC/MinGW bin directory or choose Use Automatic in the folder picker.")
             return selected
         root = self.opt.cache / PACKAGES["compiler"]["folder"]
-        for entry in original.split(os.pathsep):
+        for entry in ([] if getattr(self.opt, "compiler_version", None) else original.split(os.pathsep)):
             folder = Path(entry.strip().strip('"'))
             selected = probe(folder, "Cache" if folder == root / "bin" else "System")
             if selected:
@@ -434,9 +461,9 @@ class Job:
         if version.strip() != LOCK["scons"].encode():
             raise ValueError(f"Expected SCons {LOCK['scons']} in {folder}")
 
-    def build(self, root):
+    def prepare_sdk(self, root):
         self.check()
-        sdk = getattr(self.opt, "sdk", None) or root / "godot-cpp"
+        sdk = getattr(self.opt, "sdk", None) or root / PACKAGES["sdk"].get("project_folder", "godot-cpp")
         self.begin("sdk")
         def validate_sdk(folder):
             if digest(folder / "gdextension/extension_api.json") != LOCK["godot_cpp"]["api_sha256"]:
@@ -446,7 +473,10 @@ class Job:
         else:
             self.install("sdk", sdk, PACKAGES["sdk"]["required"], validate_sdk)
         self.verified(sdk)
-        self.say("Bindings   godot-cpp 4.5 stable  •  x86_64  •  single precision")
+        self.say(f"Bindings   {PACKAGES['sdk']['label']} stable  •  x86_64  •  single precision")
+        return sdk
+
+    def prepare_scons(self):
         scons = self.opt.cache / PACKAGES["scons"]["folder"]
         self.begin("scons")
         if getattr(self.opt, "scons", None):
@@ -455,8 +485,13 @@ class Job:
         else:
             self.install("scons", scons, PACKAGES["scons"]["required"], self.check_scons)
         self.verified(scons)
+        return scons
+
+    def build(self, root):
+        sdk = self.prepare_sdk(root)
+        scons = self.prepare_scons()
         (self.opt.job / "building").touch()
-        self.say("Building template_debug with SCons 4.9.1. First builds take longer.")
+        self.say(f"Building template_debug with {PACKAGES['scons']['label']}. First builds take longer.")
         safe_dir(root / ".staging")
         safe_dir(root / "bin")
         self.env["NATIVE_GAME_OUTPUT"] = ".staging"
@@ -504,9 +539,45 @@ class Job:
             raise ValueError("Use Python 3.9+ on x86_64.")
         if not (sys.platform == "linux" or WIN):
             raise ValueError("v0.1 targets Windows and Linux.")
+        label = "Python " + platform.python_version()
+        if getattr(self.opt, "python_version", None) and label != PACKAGES["python"]["label"]:
+            raise ValueError(f"Expected {PACKAGES['python']['label']}, found {label}.")
+        publish_file(self.opt.job / "python.name", label.encode())
         self.event("Verified", "Installed", Path(sys.executable).parent)
         self.active = None
         self.say(f"Python     {sys.version.split()[0]}  •  {sys.executable}")
+        if getattr(self.opt, "inspect", False):
+            # Only probe explicit paths. Never enter install/repair or build code.
+            for key, path, test in (("compiler", self.opt.compiler, self.compiler),
+                                    ("scons", self.opt.scons, lambda: self.check_scons(self.opt.scons))):
+                if not path:
+                    continue
+                self.check()
+                self.begin(key)
+                try:
+                    test()
+                except InterruptedError:
+                    raise
+                except Exception as error:
+                    self.say(f"{key}: {error}")
+                    self.event("Unverified", "Failed")
+                    self.active = None
+                else:
+                    self.verified(path)
+            return
+        only = getattr(self.opt, "only", None)
+        if only:
+            safe_dir(self.opt.cache)
+            if only == "compiler":
+                self.begin("compiler")
+                self.verified(self.compiler())
+            elif only == "scons":
+                self.prepare_scons()
+            elif only == "sdk":
+                if not self.opt.sdk:
+                    raise ValueError("Select an SDK destination.")
+                self.prepare_sdk(root)
+            return
         if root.is_symlink() or (hasattr(root, "is_junction") and root.is_junction()):
             raise ValueError("Refusing linked native_game folder.")
         if root.exists():
@@ -547,8 +618,23 @@ def main():
     for name in ("sdk", "scons", "compiler-root"):
         parser.add_argument("--" + name, type=Path)
     parser.add_argument("--install", action="append", default=[], choices=("compiler", "sdk", "scons"))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--only", choices=("python", "compiler", "scons", "sdk"))
+    mode.add_argument("--inspect", action="store_true")
     parser.add_argument("--offline", action="store_true")
+    versions = json.loads((HERE / "versions.json").read_text("utf-8"))
+    for key, options in versions.items():
+        parser.add_argument("--" + key + "-version", choices=options)
     opt = parser.parse_args()
+    for key, options in versions.items():
+        selection = getattr(opt, key + "_version")
+        if selection:
+            if key in ("python", "compiler") and not WIN:
+                parser.error("Portable toolchains require Windows x86_64.")
+            PACKAGES[key].update(options[selection])
+    LOCK["scons"] = PACKAGES["scons"]["label"].split()[-1]
+    if "api_sha256" in PACKAGES["sdk"]:
+        LOCK["godot_cpp"]["api_sha256"] = PACKAGES["sdk"]["api_sha256"]
     safe_dir(opt.job)
     start = time.monotonic()
     status = "error"
@@ -566,7 +652,8 @@ def main():
                     traceback.print_exc(file=diagnostics)
                     diagnostics.flush()
                     job.say(f"{type(error).__name__} • {error}")
-                    job.event("Unverified", "Cancelled" if isinstance(error, InterruptedError) else "Failed")
+                    job.event("Unverified", "Cancelled" if isinstance(error, InterruptedError) else
+                              "Test failed" if getattr(job, "validation_failed", False) else "Failed")
                 job.say(f"Elapsed {time.monotonic() - start:.1f} s")
         except Exception:
             traceback.print_exc(file=diagnostics)

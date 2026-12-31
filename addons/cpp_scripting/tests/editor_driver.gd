@@ -32,9 +32,17 @@ func _process(delta: float) -> void:
 				return
 			plugin.cache = OS.get_environment("CPP_TEST_CACHE")
 			plugin._open()
+			if OS.get_environment("CPP_TEST_OLDER") == "1":
+				for key in ["sdk", "scons"]:
+					var menu: PopupMenu = plugin.version_buttons[key].get_popup()
+					menu.index_pressed.emit(menu.item_count - 1)
+					if not menu.is_item_checked(menu.item_count - 1) or plugin.rows[key].get_text(0) != menu.get_item_text(menu.item_count - 1):
+						get_tree().quit(21)
+						return
+				print("VERSIONS_OK")
 			plugin.offline.button_pressed = OS.get_environment("CPP_TEST_OFFLINE") == "1"
 			print("TEST_START ", plugin.summary.text)
-			if plugin.rows["sdk"].get_text(1) not in ["Unverified", "Not Downloaded"]:
+			if plugin.rows["sdk"].get_metadata(1) not in ["Unverified", "Not Found"]:
 				get_tree().quit(5)
 				return
 			var base := OS.get_environment("CPP_TEST_TOOLS")
@@ -51,10 +59,10 @@ func _process(delta: float) -> void:
 						return
 					plugin.install_prompt.hide()
 					plugin.install_prompt.confirmed.emit()
-					if not plugin.pending.has(key) or not plugin.rows[key].get_text(3).contains(base):
+					if not plugin.pending.has(key) or not plugin._visible_path(key).contains(base):
 						get_tree().quit(14)
 						return
-			plugin.start.pressed.emit()
+			plugin._build_project()
 			phase = 1
 		1:
 			if plugin.busy:
@@ -73,7 +81,7 @@ func _process(delta: float) -> void:
 			if not OS.get_environment("CPP_TEST_TOOLS").is_empty():
 				for key in ["sdk", "scons"]:
 					var path: String = plugin.folders[key]
-					if path.get_base_dir() != OS.get_environment("CPP_TEST_TOOLS") or plugin.pending.has(key) or plugin.rows[key].get_text(3) != path:
+					if path.get_base_dir() != OS.get_environment("CPP_TEST_TOOLS") or plugin.pending.has(key) or plugin._visible_path(key) != path:
 						get_tree().quit(15)
 						return
 					var sub := "gdextension" if key == "sdk" else "SCons"
@@ -91,13 +99,13 @@ func _process(delta: float) -> void:
 			print("TEST_STATUS ", plugin.status.text, "\n", plugin.output.text.right(1100))
 			for key in plugin.rows:
 				var row: TreeItem = plugin.rows[key]
-				print("DEPENDENCY ", key, " ", row.get_text(1), " ", row.get_text(2), " ", row.get_text(3))
+				print("DEPENDENCY ", row.get_text(0), " ", row.get_metadata(1), " ", row.get_text(2), " ", row.get_text(3))
 				var folder: String = plugin._folder(row)
 				print("FOLDER ", key, " ", folder)
 				if not DirAccess.dir_exists_absolute(folder) or folder.contains(".cpp-"):
 					get_tree().quit(9)
 					return
-				if row.get_text(1) != "Downloaded" or not row.get_text(2).ends_with(" s"):
+				if row.get_metadata(1) not in ["Downloaded", "Update Available"] or not row.get_text(2).ends_with(" s"):
 					get_tree().quit(6)
 					return
 			if plugin.offline.button_pressed and plugin.downloaded_this_run:

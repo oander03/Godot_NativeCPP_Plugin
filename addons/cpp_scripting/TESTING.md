@@ -1,4 +1,16 @@
-# v0.1.8.1 implementation notes
+# v0.1.9.0 implementation notes
+
+Godot 4.8 on Linux passed the default and older builds, registration, live output and game launches after removing the addon. For the older pair, set CPP_TEST_OLDER=1 before running tests/smoke.py. The test selects godot-cpp 4.4.1 and SCons 4.8.1 through the menus. The 30 worker tests passed. A separate SCons check compiled 65 objects, then scheduled zero with the same compiler ID and 65 after switching IDs in dry runs.
+
+Windows selections were simulated in the Linux editor. Alternate archives were downloaded, hashed and extracted. Native Windows builds and every possible combination have not been tested. The simulated editor printed a debugger-detach message at shutdown after the selection assertions passed.
+
+## Rescan and path previews
+
+The 0.1.9.0 Rescan revision keeps project builds under Project → Tools → Build C++ Project. The Godot dialog test checks two window sizes, the idle and busy footers, path-only double-clicks, full automatic destination hints, and discovery of an installation in a child folder. The editor smoke test invokes the same callback used by the build menu command.
+
+## Individual actions
+
+The 0.1.9.0 action update passed both dialog layouts and a full default build on Godot 4.8 Linux. A disposable offline project installed SCons and godot-cpp separately without creating the starter. A damaged SCons import triggered Fix. Repair succeeded beside the original. Installing 4.8.1 then updating to 4.9.1 restored Downloaded. The standalone test editor printed a debugger-detach warning at shutdown after passing its assertions.
 
 ## 0.1.8.1 dialog
 

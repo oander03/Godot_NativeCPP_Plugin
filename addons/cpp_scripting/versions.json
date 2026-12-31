@@ -1,0 +1,80 @@
+{
+  "python": {
+    "default": {},
+    "3.13.12": {
+      "label": "Python 3.13.12",
+      "folder": "python-3.13.12",
+      "required": [
+        "python.exe",
+        "python313.dll",
+        "python313.zip",
+        "python313._pth",
+        "_ssl.pyd",
+        "_hashlib.pyd"
+      ],
+      "url": "https://www.python.org/ftp/python/3.13.12/python-3.13.12-embed-amd64.zip",
+      "sha256": "76f238f606250c87c6beac75dccd35ee99070a13490555936abb6cb64ecce3d0"
+    },
+    "3.12.9": {
+      "label": "Python 3.12.9",
+      "folder": "python-3.12.9",
+      "required": [
+        "python.exe",
+        "python312.dll",
+        "python312.zip",
+        "python312._pth",
+        "_ssl.pyd",
+        "_hashlib.pyd"
+      ],
+      "url": "https://www.python.org/ftp/python/3.12.9/python-3.12.9-embed-amd64.zip",
+      "sha256": "615861fb801e8b04c847598db4e1e46e4b046295017caa37cb5486dde72b5865"
+    }
+  },
+  "compiler": {
+    "default": {},
+    "gcc14": {
+      "label": "GCC 14.1.0 (w64devkit)",
+      "folder": "w64devkit-1.23.0",
+      "archive_root": "w64devkit",
+      "url": "https://github.com/skeeto/w64devkit/releases/download/v1.23.0/w64devkit-1.23.0.zip",
+      "sha256": "5c7dce6762be3e0dba648a9317790444c0e2f1ef3e677315c115727d7a549539",
+      "menu": "GCC 14.1.0 \u00b7 w64devkit 1.23.0",
+      "expected": "GCC 14.1.0"
+    },
+    "gcc13": {
+      "label": "GCC 13.2.0 (w64devkit)",
+      "folder": "w64devkit-1.22.0",
+      "archive_root": "w64devkit",
+      "url": "https://github.com/skeeto/w64devkit/releases/download/v1.22.0/w64devkit-1.22.0.zip",
+      "sha256": "19cb33da2210770e729da879f90cd6efe03611de7742295ed528c98cc42c8f16",
+      "menu": "GCC 13.2.0 \u00b7 w64devkit 1.22.0",
+      "expected": "GCC 13.2.0"
+    }
+  },
+  "scons": {
+    "default": {},
+    "4.9.0": {
+      "label": "SCons 4.9.0",
+      "folder": "scons-4.9.0",
+      "url": "https://files.pythonhosted.org/packages/18/f5/77635f6c68ed742a23e1f52977267e191ea7c2aec89b9604a86487405da1/scons-4.9.0-py3-none-any.whl",
+      "sha256": "c8cc309db0f91cffdc27c1374fa3d31e9421bcb31d210de071b0b11adc84739b"
+    },
+    "4.8.1": {
+      "label": "SCons 4.8.1",
+      "folder": "scons-4.8.1",
+      "url": "https://files.pythonhosted.org/packages/b8/a7/823091100c88d7d992c8c608d82a88ed59e227d13f8ccb33ea7a96d43d51/SCons-4.8.1-py3-none-any.whl",
+      "sha256": "a4c3b434330e2d7d975002fd6783284ba348bf394db94c8f83fdc5bf69cdb8d7"
+    }
+  },
+  "sdk": {
+    "default": {},
+    "4.4.1": {
+      "label": "godot-cpp 4.4.1",
+      "folder": "godot-cpp-e4b7c25e721ce3435a029087e3917a30aa73f06b",
+      "url": "https://codeload.github.com/godotengine/godot-cpp/zip/e4b7c25e721ce3435a029087e3917a30aa73f06b",
+      "sha256": "cf34a6171930417b6b5d4635bdc375eb8a3fa9d6d22517103937672d9b3c93dc",
+      "api_sha256": "1136ad8c676034a0d9ac15ec55f1f4c79f300fd645f45a08a129c0254ca95d51",
+      "project_folder": "godot-cpp-4.4.1"
+    }
+  }
+}
