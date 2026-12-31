@@ -35,8 +35,17 @@ func _process(delta: float) -> void:
 			if OS.get_environment("CPP_TEST_OLDER") == "1":
 				for key in ["sdk", "scons"]:
 					var menu: PopupMenu = plugin.version_buttons[key].get_popup()
-					menu.index_pressed.emit(menu.item_count - 1)
-					if plugin.selected_versions[key] != menu.get_item_metadata(menu.item_count - 1) or plugin.rows[key].get_text(0) != menu.get_item_text(menu.item_count - 1):
+					var target := "4.4.1" if key == "sdk" else "4.8.1"
+					var index := -1
+					for i in range(menu.item_count):
+						if menu.get_item_metadata(i) == target:
+							index = i
+							break
+					if index < 0:
+						get_tree().quit(21)
+						return
+					menu.index_pressed.emit(index)
+					if plugin.selected_versions[key] != menu.get_item_metadata(index) or plugin.rows[key].get_text(0) != menu.get_item_text(index):
 						get_tree().quit(21)
 						return
 				print("VERSIONS_OK")

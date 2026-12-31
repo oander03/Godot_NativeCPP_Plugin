@@ -1,4 +1,4 @@
-# C++ Scripting v0.1.9.4
+# C++ Scripting v0.1.9.5
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
@@ -15,7 +15,7 @@ The first build compiles the bindings. Later builds reuse object files. The tool
 
 Use the arrow at the right of a dependency name. The selection applies to the next build and is saved per project. The installer remembers valid godot-cpp folders per release and checks both native_game and .cpp-deps. Switching versions of other dependencies clears their custom paths. Pick a folder again to use another destination. Existing files stay in place. Selecting an existing Python or compiler folder returns that row to local tool detection. Open the installer only in trusted projects. It runs the selected Python and compiler and imports the selected SCons package during its background checks.
 
-Auto-pick checks stable release metadata on opening the installer and again on subsequent opens after six hours. It uses Python.org and WinLibs GCC on Windows, PyPI for SCons, and stable godot-cpp tags up to the editor minor version. LLVM-MinGW remains a manual option. Explicit versions stay selected. Offline mode uses saved releases and the bundled catalog. Downloads and updates still require a click.
+Auto-pick checks stable release metadata on opening the installer and again on subsequent opens after six hours. It uses Python.org and WinLibs GCC on Windows, PyPI for SCons, and stable godot-cpp tags up to the editor minor version. Auto-pick stays first. The list sorts version numbers from newest to oldest, with GCC above LLVM-MinGW. The installer also checks the LLVM-MinGW release feed for manual selections. The bundled history includes Windows Python 3.12 and later, SCons 4.5.1 and later, and godot-cpp 4.3 and later. Availability depends on package format and verification metadata. Older releases may require an older Python or compiler. Explicit versions stay selected. Offline mode uses saved releases and the bundled catalog. Downloads and updates still require a click.
 
 The bundled dependencies.json and plain SConstruct describe the default setup. The editor uses a temporary build script for alternate bindings and stores the older SDK beside the default under native_game/godot-cpp-4.4.1. For a manual build using this option, point the SConscript call at that SDK and use the corresponding SCons version. Download URLs and SHA-256 values for alternate releases are in versions.json. Offline uses the same archive naming scheme for each version.
 

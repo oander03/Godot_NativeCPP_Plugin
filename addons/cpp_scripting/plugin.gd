@@ -225,6 +225,7 @@ func _make_versions(key: String) -> void:
 	button.tooltip_text = "Choose a version for " + DEPS[key]
 	_connect_tip(button)
 	var menu := button.get_popup()
+	menu.max_size = Vector2i(4096, roundi(360 * EditorInterface.get_editor_scale()))
 	menu.about_to_popup.connect(_populate_versions.bind(key))
 	menu.index_pressed.connect(func(index: int):
 		var id: String = menu.get_item_metadata(index)
@@ -234,6 +235,15 @@ func _make_versions(key: String) -> void:
 	version_buttons[key] = button
 	dependencies.add_child(button)
 	_populate_versions(key)
+
+
+func _choice_label(key: String, id: String) -> String:
+	match id:
+		"auto": return "Auto-pick"
+		"local": return local_tools[key][1]
+		"unknown": return _dependency_name(key)
+	var entry: Dictionary = versions[key][id]
+	return entry.get("menu", entry.get("label", defaults[key].label))
 
 
 func _populate_versions(key: String) -> void:
@@ -249,15 +259,22 @@ func _populate_versions(key: String) -> void:
 			match_id = "local"
 		elif match_id not in ids:
 			match_id = "unknown"
-		ids.erase(match_id)
-		ids.insert(1, match_id)
+		if match_id == "unknown":
+			ids.insert(1, match_id)
+	ids.erase("auto")
+	ids.sort_custom(func(a, b):
+		var first := _choice_label(key, a)
+		var second := _choice_label(key, b)
+		var family_a := first.get_slice(" ", 0)
+		var family_b := second.get_slice(" ", 0)
+		if family_a != family_b:
+			return family_a == "GCC" or (family_b != "GCC" and family_a < family_b)
+		var order := first.get_slice(" ", 1).naturalnocasecmp_to(second.get_slice(" ", 1))
+		return a == "local" and b != "local" if order == 0 else order > 0
+	)
+	ids.push_front("auto")
 	for id in ids:
-		var option: Dictionary = versions[key].get(id, {})
-		var label: String = option.get("menu", option.get("label", defaults[key].label))
-		match id:
-			"auto": label = "Auto-pick"
-			"local": label = local_tools[key][1]
-			"unknown": label = _dependency_name(key)
+		var label := _choice_label(key, id)
 		var kind := "on" if id == selected_versions[key] else ("auto" if automatic and id == match_id else "off")
 		menu.add_icon_item(_marker(kind), label)
 		var index := menu.item_count - 1
@@ -800,7 +817,7 @@ func _automatic_path(key: String, path: String) -> bool:
 		# The first install can precede native_game. Both roots stay automatic.
 		var native := _sdk_path()
 		var early := ProjectSettings.globalize_path("res://.cpp-deps").path_join(native.get_file())
-		return _same_path(path, native) or _same_path(path, early)
+		return _same_path(path, native) or _same_path(path, early) or _same_path(path, early.get_base_dir().path_join(packages.sdk.folder))
 	return _same_path(path, dest)
 
 
@@ -1081,29 +1098,33 @@ func _update_preview(key: String) -> void:
 	var item: TreeItem = rows[key]
 	var font := dependencies.get_theme_font("font")
 	var pixels := dependencies.get_theme_font_size("font_size")
-	var scale := EditorInterface.get_editor_scale()
-	var width := minf(246 * scale, dependencies.get_item_area_rect(item, 3).size.x - folder_buttons[key].size.x - 15 * scale)
+	var width := _preview_rect(item).size.x
 	if _automatic_path(key, path):
 		# The automatic label and its destination are drawn with separate colors.
 		item.set_text(3, "")
 		dependencies.queue_redraw()
 		return
+	item.set_text(3, _fit_path(path, width, font, pixels))
+
+
+func _fit_path(path: String, width: float, font: Font, pixels: int) -> String:
 	var preview := path
+	var fraction := 0.72 if path.begins_with(".cpp-deps/") or path.begins_with("native_game/") else 0.38
 	if width > 0 and font.get_string_size(preview, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x > width:
 		# Keep the drive or root visible and give the final folder more room.
 		var low := 0
-		var high := mini(64, path.length() - 1)
+		var high := path.length() - 1
 		while low < high:
 			var count := ceili((low + high) * 0.5)
-			var head := ceili(count * 0.38)
+			var head := mini(ceili(count * fraction), maxi(0, count - 1))
 			var candidate := path.left(head) + "…" + path.right(count - head)
 			if font.get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x <= width:
 				low = count
 			else:
 				high = count - 1
-		var first := ceili(low * 0.38)
+		var first := mini(ceili(low * fraction), maxi(0, low - 1))
 		preview = path.left(first) + "…" + path.right(low - first)
-	item.set_text(3, preview)
+	return preview
 
 
 func _state(key: String, value: String, detail: String, seconds := -1.0) -> void:
@@ -1210,7 +1231,7 @@ func _inventory(reset := false, only := "") -> void:
 			# Standalone installs precede native_game. Pass their path to the worker too.
 			var native := _sdk_path()
 			var hidden := ProjectSettings.globalize_path("res://.cpp-deps").path_join(native.get_file())
-			for candidate in [sdk_paths.get(packages.sdk.folder, ""), native, hidden]:
+			for candidate in [sdk_paths.get(packages.sdk.folder, ""), native, hidden, hidden.get_base_dir().path_join(packages.sdk.folder)]:
 				if candidate is String and candidate.is_absolute_path() and _matches(key, candidate):
 					restored_sdk = true
 					if candidate != native:
@@ -1401,6 +1422,7 @@ func _draw_path(key: String, font: Font, pixels: int, ink: Color) -> void:
 	if not dest.is_empty():
 		var folder := dest.get_base_dir().get_file() if key == "sdk" else "Cache"
 		hint = folder.path_join(dest.get_file())
+		hint = _fit_path(hint, rect.size.x, font, pixels)
 	var label := "Automatic"
 	var preview: String = rows[key].get_text(3)
 	if not preview.is_empty():
@@ -1574,10 +1596,8 @@ func _refresh_theme() -> void:
 	var accent := theme.get_color("accent_color", "Editor")
 	var main_size := theme.get_font_size("main_size", "EditorFonts")
 	var band := heading.get_parent().get_parent() as PanelContainer
-	var backdrop := StyleBoxFlat.new()
-	backdrop.bg_color = theme.get_color("base_color", "Editor").darkened(0.42 if dark else 0.12)
+	var backdrop := StyleBoxEmpty.new()
 	backdrop.set_content_margin_all(roundf(9 * EditorInterface.get_editor_scale()))
-	backdrop.set_corner_radius_all(roundi(4 * EditorInterface.get_editor_scale()))
 	band.add_theme_stylebox_override("panel", backdrop)
 	heading.add_theme_font_size_override("font_size", roundi(main_size * 1.43))
 	summary.add_theme_font_size_override("font_size", roundi(main_size * 0.86))
@@ -1658,6 +1678,15 @@ func _apply_spacing(layout: VBoxContainer) -> void:
 	var panel := EditorInterface.get_editor_theme().get_stylebox("panel", "AcceptDialog").duplicate() as StyleBox
 	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
 		panel.set_content_margin(side, gap)
+	# Paint the header as part of the dialog background, beyond the scroll clip.
+	if panel is StyleBoxFlat:
+		var theme := EditorInterface.get_editor_theme()
+		var dark := theme.get_color("font_color", "Editor").get_luminance() > 0.45
+		panel.border_color = theme.get_color("base_color", "Editor").darkened(0.48 if dark else 0.12)
+		panel.set_border_width_all(0)
+		panel.corner_radius_top_left = 0
+		panel.corner_radius_top_right = 0
+		panel.border_width_top = gap + ceili(layout.get_child(0).get_combined_minimum_size().y)
 	window.add_theme_stylebox_override("panel", panel)
 	window.add_theme_constant_override("buttons_separation", gap)
 	layout.add_theme_constant_override("separation", roundi((16 if subtitle.visible else 10) * EditorInterface.get_editor_scale()))
@@ -1677,7 +1706,7 @@ func _create_window() -> void:
 		if frame:
 			frame.border_color = EditorInterface.get_editor_theme().get_color("base_color", "Editor").darkened(0.42)
 			window.add_theme_stylebox_override(part, frame)
-	window.title = "C++ Setup  ·  0.1.9.4"
+	window.title = "C++ Setup  ·  0.1.9.5"
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().accessibility_description = "Close this window without stopping the build."
 	window.exclusive = false
@@ -1720,7 +1749,6 @@ func _create_window() -> void:
 	rescan.tooltip_text = "Search the selected folders again and retest installed tools."
 	rescan.pressed.connect(_rescan)
 	button_icons[rescan] = "Reload"
-	row.add_child(rescan)
 	var open_cache := Button.new()
 	open_cache.text = "Open Cache"
 	button_icons[open_cache] = "Folder"
@@ -1738,16 +1766,18 @@ func _create_window() -> void:
 		reveal_folder.call(folder, true)
 	)
 	row.add_child(project)
-	build_button = Button.new()
-	build_button.text = "Build"
+	row.add_child(rescan)
+	build_button = window.add_button("Build", true, "build")
+	# Keep the dialog's three native spacers while fixing the order on every OS.
+	var close := window.get_ok_button()
+	if build_button.get_index() > close.get_index():
+		var footer := close.get_parent()
+		var right := build_button.get_index()
+		footer.move_child(build_button, close.get_index())
+		footer.move_child(close, right)
 	build_button.disabled = true
 	button_icons[build_button] = "Play"
 	build_button.pressed.connect(_build_project)
-	var close := window.get_ok_button()
-	var footer := close.get_parent()
-	footer.add_child(build_button)
-	if not DisplayServer.get_swap_cancel_ok():
-		footer.move_child(build_button, close.get_index())
 	for button: Button in row.get_children():
 		_align_button(button)
 	# Respect exact tool paths saved by previous releases until the picker changes them.
@@ -2353,8 +2383,9 @@ func _refresh_catalog() -> void:
 		"scons":"https://pypi.org/pypi/scons/json"
 	}
 	if OS.get_name() == "Windows":
-		urls.python = "https://www.python.org/ftp/python/"
-		urls.compiler = "https://api.github.com/repos/brechtsanders/winlibs_mingw/releases/latest"
+		urls.python = "https://www.python.org/downloads/windows/"
+		urls.compiler = "https://api.github.com/repos/brechtsanders/winlibs_mingw/releases"
+		urls.llvm = "https://api.github.com/repos/mstorsjo/llvm-mingw/releases"
 	for key in urls:
 		if not fetching.has(key) and Time.get_unix_time_from_system() - checked.get(key, 0) > 21600:
 			_fetch_release(key, urls[key])
@@ -2374,8 +2405,10 @@ func _fetch_release(key: String, url: String, extra := {}) -> void:
 		fetching.erase(key)
 		if result == HTTPRequest.RESULT_SUCCESS and code == 200 and not offline.button_pressed:
 			_read_release(key, body, extra)
-		elif key == "python" and code == 404 and not extra.get("remaining", []).is_empty() and not offline.button_pressed:
+		if key == "python" and not extra.get("remaining", []).is_empty() and not offline.button_pressed:
 			_python_digest(extra.remaining)
+		elif key == "sdk" and not extra.get("remaining", []).is_empty() and not offline.button_pressed:
+			_sdk_digest(extra.remaining)
 	)
 	if client.request(url, ["User-Agent: Godot-Cpp-Setup"]) != OK:
 		fetching.erase(key)
@@ -2387,7 +2420,6 @@ func _read_release(key: String, body: PackedByteArray, extra: Dictionary) -> voi
 	var data = null
 	var pkg := {}
 	var id := ""
-	var current: String = _package(key, latest[key]).label.get_slice(" ", 1)
 	var raw := body.get_string_from_utf8()
 	if key != "python" or not extra.is_empty():
 		data = JSON.parse_string(raw)
@@ -2396,11 +2428,11 @@ func _read_release(key: String, body: PackedByteArray, extra: Dictionary) -> voi
 	match key:
 		"python":
 			if extra.is_empty():
-				rx.compile('href="(3[.][0-9]+[.][0-9]+)/"')
+				rx.compile('python-(3[.][0-9]+[.][0-9]+)-embed-amd64[.]zip"')
 				var candidates := []
 				for hit in rx.search_all(raw):
 					var v := hit.get_string(1)
-					if v.naturalnocasecmp_to(current) > 0:
+					if int(v.get_slice(".", 1)) >= 12 and not versions.python.has(v) and v != defaults.python.label.get_slice(" ", 1) and v not in candidates:
 						candidates.append(v)
 				candidates.sort_custom(func(a, b): return a.naturalnocasecmp_to(b) > 0)
 				if not candidates.is_empty():
@@ -2415,36 +2447,59 @@ func _read_release(key: String, body: PackedByteArray, extra: Dictionary) -> voi
 				pkg = {"label":"Python " + id, "folder":"python-" + id, "url":extra.url,
 					"sha256":Marshalls.base64_to_raw(digest.digest).hex_encode(),
 					"required":["python.exe", tag + ".dll", tag + ".zip", tag + "._pth", "_ssl.pyd", "_hashlib.pyd"]}
-		"compiler":
-			rx.compile("^winlibs-x86_64-posix-seh-gcc-([0-9]+[.][0-9]+[.][0-9]+)-mingw-w64ucrt-[0-9.r-]+[.]zip$")
-			for asset in data.get("assets", []):
-				var hit := rx.search(asset.name)
-				if not hit or not str(asset.get("digest", "")).begins_with("sha256:") or not asset.browser_download_url.begins_with("https://github.com/brechtsanders/winlibs_mingw/releases/download/"):
-					continue
-				var v := hit.get_string(1)
-				id = "gcc-" + v
-				pkg = {"label":"GCC " + v, "expected":"GCC " + v, "folder":id, "archive_root":"mingw64", "url":asset.browser_download_url, "sha256":asset.digest.substr(7)}
-				break
-		"scons":
-			id = data.info.version
-			rx.compile("^[0-9]+[.][0-9]+[.][0-9]+$")
-			if not rx.search(id):
+		"compiler", "llvm":
+			if not data is Array:
 				return
-			for file in data.urls:
-				if file.filename.to_lower() == "scons-" + id + "-py3-none-any.whl" and not file.yanked and file.url.begins_with("https://files.pythonhosted.org/"):
-					pkg = {"label":"SCons " + id, "folder":"scons-" + id, "url":file.url, "sha256":file.digests.sha256}
+			var gcc := key == "compiler"
+			var repo := "brechtsanders/winlibs_mingw" if gcc else "mstorsjo/llvm-mingw"
+			rx.compile("^winlibs-x86_64-posix-seh-gcc-([0-9]+[.][0-9]+[.][0-9]+)-mingw-w64ucrt-[0-9.r-]+[.]zip$" if gcc else "^llvm-mingw-([0-9]{8})-ucrt-x86_64[.]zip$")
+			for release in data:
+				if release.get("draft", false) or release.get("prerelease", false):
+					continue
+				for asset in release.get("assets", []):
+					var hit := rx.search(asset.name)
+					if not hit or not str(asset.get("digest", "")).begins_with("sha256:") or not asset.browser_download_url.begins_with("https://github.com/" + repo + "/releases/download/"):
+						continue
+					var v := hit.get_string(1)
+					id = ("gcc-" if gcc else "llvm-") + v
+					pkg = {"label":("GCC " if gcc else "LLVM-MinGW ") + v, "folder":id if gcc else asset.name.trim_suffix(".zip"), "url":asset.browser_download_url, "sha256":asset.digest.substr(7)}
+					if gcc:
+						pkg.archive_root = "mingw64"
+						pkg.expected = pkg.label
+					_record_version("compiler", id, pkg)
 					break
+			checked[key] = Time.get_unix_time_from_system()
+			_save_releases("compiler")
+			return
+		"scons":
+			rx.compile("^4[.][0-9]+[.][0-9]+$")
+			for version in data.get("releases", {}):
+				id = version
+				if not rx.search(id) or int(id.get_slice(".", 1)) < 5:
+					continue
+				for file in data.releases[id]:
+					if file.filename.to_lower() == "scons-" + id + "-py3-none-any.whl" and not file.yanked and file.url.begins_with("https://files.pythonhosted.org/"):
+						_record_version(key, id, {"label":"SCons " + id, "folder":"scons-" + id, "url":file.url, "sha256":file.digests.sha256})
+						break
+			checked[key] = Time.get_unix_time_from_system()
+			_save_releases(key)
+			return
 		"sdk":
 			if extra.is_empty():
 				rx.compile("^godot-(4[.][0-9]+(?:[.][0-9]+)?)-stable$")
-				var commit := ""
+				var candidates := []
 				for tag in data:
 					var hit := rx.search(tag.name)
-					if hit and int(hit.get_string(1).get_slice(".", 1)) <= Engine.get_version_info().minor and hit.get_string(1).naturalnocasecmp_to(current) > 0:
-						current = hit.get_string(1)
-						commit = tag.commit.sha
-				if commit.length() == 40 and commit.is_valid_hex_number(false):
-					_fetch_release(key, "https://raw.githubusercontent.com/godotengine/godot-cpp/" + commit + "/gdextension/extension_api.json", {"version":current, "commit":commit})
+					if not hit:
+						continue
+					var v := hit.get_string(1)
+					var minor := int(v.get_slice(".", 1))
+					var commit: String = tag.commit.sha
+					if minor >= 3 and minor <= Engine.get_version_info().minor and not versions.sdk.has(v) and defaults.sdk.label != "godot-cpp " + v and commit.length() == 40 and commit.is_valid_hex_number(false):
+						candidates.append({"version":v, "commit":commit})
+				candidates.sort_custom(func(a,b): return a.version.naturalnocasecmp_to(b.version) > 0)
+				if not candidates.is_empty():
+					_sdk_digest(candidates)
 					return
 			elif data is Dictionary and data.has("classes"):
 				id = extra.version
@@ -2455,15 +2510,31 @@ func _read_release(key: String, body: PackedByteArray, extra: Dictionary) -> voi
 	checked[key] = Time.get_unix_time_from_system()
 	if pkg.is_empty():
 		return
+	_record_version(key, id, pkg)
+	_save_releases(key)
+
+
+func _sdk_digest(candidates: Array) -> void:
+	var entry: Dictionary = candidates.pop_front()
+	entry.remaining = candidates
+	_fetch_release("sdk", "https://raw.githubusercontent.com/godotengine/godot-cpp/" + entry.commit + "/gdextension/extension_api.json", entry)
+
+
+func _record_version(key: String, id: String, pkg: Dictionary) -> void:
 	if key != "sdk" and (pkg.sha256.length() != 64 or not pkg.sha256.is_valid_hex_number(false)):
 		return
-	if versions[key].has(id):
-		_apply_latest(key)
+	if versions[key].has(id) or defaults[key].folder == pkg.folder:
 		return
+	for option in versions[key].values():
+		if option.get("label", "").get_slice(" ", 0) == pkg.label.get_slice(" ", 0) and option.get("label", "").get_slice(" ", 1) == pkg.label.get_slice(" ", 1):
+			return
 	if not releases.has(key):
 		releases[key] = {}
 	releases[key][id] = pkg
 	versions[key][id] = pkg
+
+
+func _save_releases(key: String) -> void:
 	EditorInterface.get_editor_settings().set_project_metadata(CACHE_KEY, "release_history", releases.duplicate(true))
 	_apply_latest(key)
 

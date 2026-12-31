@@ -55,6 +55,13 @@ func _test_dialog() -> void:
 			if panel.border_width_bottom + panel.border_width_top + panel.border_width_left + panel.border_width_right != 0 or rows.scons.get_next() != null:
 				get_tree().quit(16)
 				return
+			var build_rect := build_button.get_global_rect()
+			var surface := window.get_theme_stylebox("panel") as StyleBoxFlat
+			print("HEADER ",surface," ",surface.border_width_top if surface else 0, " ",heading.get_parent().get_parent().get_global_rect())
+			print("FOOTER ", build_rect, " ", close)
+			if build_rect.end.x >= close.position.x or absf(build_rect.position.x - (window.size.x - close.end.x)) > 3 or rescan.get_index() != 3:
+				get_tree().quit(37)
+				return
 			if close.intersects(build_button.get_global_rect()) or build_button.get_parent() != window.get_ok_button().get_parent():
 				get_tree().quit(15)
 				return
@@ -143,6 +150,30 @@ func _test_dialog() -> void:
 		if not _automatic_path("sdk", sdk + "/") or _automatic_path("sdk", sdk + "-manual"):
 			get_tree().quit(36)
 			return
+	var legacy := ProjectSettings.globalize_path("res://.cpp-deps").path_join(packages.sdk.folder)
+	if not _automatic_path("sdk", legacy):
+		get_tree().quit(38)
+		return
+	for key in ["sdk", "scons"]:
+		_populate_versions(key)
+		var menu: PopupMenu = version_buttons[key].get_popup()
+		if menu.get_item_metadata(0) != "auto" or menu.item_count < 5:
+			get_tree().quit(39)
+			return
+		for index in range(2, menu.item_count):
+			if menu.get_item_text(index - 1).naturalnocasecmp_to(menu.get_item_text(index)) < 0:
+				get_tree().quit(40)
+				return
+	var font := dependencies.get_theme_font("font")
+	var pixels := dependencies.get_theme_font_size("font_size")
+	var long_hint := ".cpp-deps/godot-cpp-" + "1234567890".repeat(4)
+	for width in [260, 360]:
+		var hint := _fit_path(long_hint, width, font, pixels)
+		var used := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
+		if used > width or used < width - 22 or not hint.ends_with("890"):
+			get_tree().quit(41)
+			return
+	print("HISTORY_AND_PATHS_OK")
 	print("DIALOG_OK")
 	get_tree().quit()
 
