@@ -39,7 +39,7 @@ def safe_dir(path):
     path.mkdir(parents=True, exist_ok=True)
 
 
-def extract(archive, target, check):
+def extract(archive, target, check, sdk_root=None):
     """Only create regular files and directories in a new, private staging tree."""
     with zipfile.ZipFile(archive) as z:
         entries = z.infolist()
@@ -55,6 +55,14 @@ def extract(archive, target, check):
                     any(p in ("", ".", "..") or p.endswith((" ", ".")) for p in parts)
                     or stat.S_ISLNK(i.external_attr >> 16)):
                 raise ValueError(f"Unsafe archive entry: {i.filename}")
+            if sdk_root:
+                # Strip the commit-labelled wrapper BEFORE creating any path.
+                # The upstream test project includes deeply nested macOS frameworks.
+                if parts[0] != sdk_root:
+                    raise ValueError("Unexpected godot-cpp archive root.")
+                parts = parts[1:]
+                if not parts or parts[0] == "test":
+                    continue
             dest = target.joinpath(*parts)
             if target.resolve() not in dest.resolve().parents:
                 raise ValueError("Archive entry left staging directory.")
@@ -142,8 +150,9 @@ class Job:
         with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
             base = Path(temp) / "unpack"
             base.mkdir()
-            extract(archive, base, self.check)
-            if name in ("compiler", "sdk"):
+            extract(archive, base, self.check,
+                    sdk_root=PACKAGES["sdk"]["folder"] if name == "sdk" else None)
+            if name == "compiler":
                 base /= PACKAGES[name]["folder"]
             if not all((base / item).is_file() for item in required):
                 raise ValueError(f"Unexpected {name} layout.")
@@ -296,7 +305,7 @@ class Job:
         if root.exists():
             self.build(root)
         else:
-            with tempfile.TemporaryDirectory(prefix=".cpp-setup-", dir=self.opt.project) as temp:
+            with tempfile.TemporaryDirectory(prefix=".cpp-", dir=self.opt.project) as temp:
                 stage = Path(temp) / "native_game"
                 shutil.copytree(TEMPLATE, stage)
                 (stage / "game.gdextension.in").rename(stage / "game.gdextension")

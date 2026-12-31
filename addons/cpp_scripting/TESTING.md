@@ -1,4 +1,4 @@
-# v0.1 implementation notes
+# v0.1.1 implementation notes
 
 ## Scope and decisions
 
@@ -17,7 +17,7 @@
 | Command line without the addon | Built Linux template_debug and template_release with SCons 4.9.1. Ran the debug library. No exported player tested. |
 | Edit and rebuild | An unchanged build reused objects. A new greeting appeared in the verification process. |
 | Failed builds | A deliberate C++ compile error and missing class registration each left the installed binary byte-for-byte intact. Cancelling a live build removed the temporary project. |
-| Safety checks | All nine Linux unit tests passed, including checksum, archive traversal, symlink, existing folder and API mismatch cases. |
+| Safety checks | All ten Linux unit tests passed, including checksum, archive traversal, symlink, existing folder and API mismatch cases. |
 | Windows x86_64 | Downloaded, hashed and unpacked the Python and LLVM-MinGW packages. Cross-compiled a debug DLL with the Linux-hosted LLVM-MinGW 20250319 UCRT toolchain and checked native_game_init and its DLL imports. The Linux cross-build used an alias for the archiver name expected by godot-cpp. The Windows-hosted toolchain uses the native MinGW branch with ar.exe. Windows installation, execution and locked DLL behavior still need a Windows test. |
 
 ## Known headless issue
@@ -27,3 +27,7 @@ Immediate headless editor shutdown after discovering a GDExtension sometimes abo
 ## Manual Windows check
 
 Use a blank project at a short path. Enable C++ Scripting. Open the setup dialog and run the default action. Check the log for the selected Python and compiler, wait for Ready and run a scene with a CppHello child. Confirm the greeting. Close Godot, reopen and run again. Edit the greeting and build again. Check that a syntax error leaves the working DLL usable. Disable the addon and rerun the scene. Keep the worker log if any step fails.
+
+## 0.1.1 Windows path fix
+
+The installer strips the pinned godot-cpp archive wrapper before constructing paths, omits its example test project and uses a shorter temporary folder. With a 78-character project path the longest extraction path in the pinned SDK now takes 180 characters. The patch reuses the 0.1 cache and preserves the SDK license and build inputs. Regression checks ran on Linux. Windows execution still needs verification.

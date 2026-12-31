@@ -48,6 +48,22 @@ class SetupTests(unittest.TestCase):
         installer.extract(self.zip, self.stage, self.job.check)
         self.assertEqual((self.stage / "sub/LICENSE").read_bytes(), b"ok")
 
+    def test_windows_sdk_depth(self):
+        wrapper = installer.PACKAGES["sdk"]["folder"]
+        example = "test/project/bin/libgdexample.macos.template_debug.framework/Resources/"
+        with zipfile.ZipFile(self.zip, "w") as z:
+            z.writestr(wrapper + "/" + example, b"")
+            z.writestr(wrapper + "/gdextension/extension_api.json", b"api")
+            z.writestr(wrapper + "/LICENSE.md", b"license")
+        project = self.root / ("p" * max(1, 80 - len(str(self.root)) - 1))
+        dest = project / ".cpp-abcdefgh/native_game/tmpabcdefgh/unpack"
+        dest.mkdir(parents=True)
+        installer.extract(self.zip, dest, self.job.check, sdk_root=wrapper)
+        self.assertFalse((dest / wrapper).exists())
+        self.assertFalse((dest / "test").exists())
+        self.assertTrue((dest / "LICENSE.md").is_file())
+        self.assertEqual((dest / "gdextension/extension_api.json").read_bytes(), b"api")
+
     def test_offline_missing(self):
         with self.assertRaises(FileNotFoundError):
             self.job.archive("sdk")
