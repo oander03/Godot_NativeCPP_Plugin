@@ -26,6 +26,7 @@ var downloaded_this_run := false
 var folders := {}
 var reveal_folder := OS.shell_show_in_file_manager
 var table_header: TreeItem
+var header_box := StyleBoxFlat.new()
 var hovered: TreeItem
 var status_icons := {}
 var custom_bin: LineEdit
@@ -86,6 +87,7 @@ func _dependencies(layout: VBoxContainer) -> void:
 		dependencies.set_column_expand_ratio(col, [29, 33, 19, 19][col])
 	# A regular row keeps the header aligned with the same cell padding and font.
 	table_header = _table_row(root)
+	dependencies.draw.connect(_draw_headers)
 	for col in range(4):
 		table_header.set_text(col, ["Dependency", "Status", "Elapsed", "Location"][col])
 	for key in DEPS:
@@ -360,6 +362,29 @@ func _section_icon(parent: HBoxContainer) -> TextureRect:
 	return icon
 
 
+func _header_rect(col: int) -> Rect2:
+	var cell := dependencies.get_item_area_rect(table_header, col)
+	var gap := dependencies.get_theme_stylebox("panel").content_margin_top
+	# Split the gap across neighbors, leaving a full inset at the outer edges.
+	var left := floorf(gap / 2) if col > 0 else gap - cell.position.x
+	var right := ceilf(gap / 2) if col < 3 else cell.end.x - dependencies.size.x + gap
+	return cell.grow_individual(-left, 0, -right, -gap)
+
+
+func _draw_headers() -> void:
+	var font := dependencies.get_theme_font("font")
+	var size := dependencies.get_theme_font_size("font_size")
+	var ink := dependencies.get_theme_color("font_color")
+	for col in range(4):
+		var rect := _header_rect(col)
+		dependencies.draw_style_box(header_box, rect)
+		var x := rect.position.x
+		if col < 2:
+			x += dependencies.get_theme_stylebox("panel").content_margin_left
+		var baseline := rect.get_center().y + (font.get_ascent(size) - font.get_descent(size)) / 2
+		dependencies.draw_string(font, Vector2(x, roundf(baseline)), table_header.get_text(col), table_header.get_text_alignment(col), rect.end.x - x, size, ink)
+
+
 func _style_table(theme: Theme) -> void:
 	var scale := EditorInterface.get_editor_scale()
 	var base := theme.get_color("base_color", "Editor")
@@ -374,8 +399,10 @@ func _style_table(theme: Theme) -> void:
 	frame.content_margin_top = roundi(4 * scale)
 	frame.content_margin_bottom = frame.content_margin_top
 	dependencies.add_theme_stylebox_override("panel", frame)
+	header_box.bg_color = base.lerp(ink, 0.05)
+	header_box.set_corner_radius_all(roundi(5 * scale))
 	for col in range(4):
-		table_header.set_custom_bg_color(col, base.lerp(ink, 0.05))
+		table_header.set_custom_color(col, Color.TRANSPARENT)
 	# Hover is handled across the whole row, with no persistent selection.
 	for style in ["hovered", "hovered_dimmed", "selected", "selected_focus", "cursor", "cursor_unfocused"]:
 		dependencies.add_theme_stylebox_override(style, StyleBoxEmpty.new())
@@ -444,7 +471,7 @@ func _apply_spacing(layout: VBoxContainer, toolbar: HFlowContainer, footer: HBox
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup  ·  0.1.6.3"
+	window.title = "C++ Setup  ·  0.1.6.4"
 	window.get_ok_button().text = "Close"
 	window.exclusive = false
 	EditorInterface.get_base_control().add_child(window)

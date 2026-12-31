@@ -111,6 +111,15 @@ func _test_rows() -> bool:
 		for state in ["pressed", "hover_pressed"]:
 			if button.get_theme_color("font_" + state + "_color") != accent or button.get_theme_color("icon_" + state + "_color") != accent:
 				return false
+	var gap := _header_rect(0).position.y
+	var edge := 0.0
+	for col in range(4):
+		var box := _header_rect(col)
+		if box.position.x - edge != gap or box.position.y != gap or box.size.y != _header_rect(0).size.y:
+			return false
+		edge = box.end.x
+	if dependencies.size.x - edge != gap or header_box.corner_radius_top_left <= 0:
+		return false
 	var reveals := []
 	reveal_folder = func(path, open_folder):
 		if open_folder:

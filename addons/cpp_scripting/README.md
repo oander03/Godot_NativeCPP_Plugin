@@ -1,4 +1,4 @@
-# C++ Scripting v0.1.6.3
+# C++ Scripting v0.1.6.4
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 

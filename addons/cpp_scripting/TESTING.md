@@ -1,4 +1,4 @@
-# v0.1.6.3 implementation notes
+# v0.1.6.4 implementation notes
 
 ## Scope and decisions
 
@@ -71,3 +71,7 @@ All 15 Python tests passed. A Godot 4.8 build using pinned packages from a local
 ## 0.1.6.3 Dependency interactions
 
 The Linux dialog tests in Godot 4.5 and 4.8 checked matching header and data cell dimensions, both pressed color states, all six status icons, hover clearing, click targets and restart messaging. A separate Godot 4.8 window input run dispatched mouse events to all 16 cells and four missing rows, replacing the desktop folder launcher with a recorder. The cached Linux build resolved all four real directories, produced 56 live compiler updates, and passed the addon-free game test. Windows Explorer and a native Windows screenshot were not tested.
+
+## 0.1.6.4 Column headers
+
+Each heading has a rounded background. The dialog test checks the top, outer and inter-column gaps against each other and verifies equal header heights.
