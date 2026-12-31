@@ -90,6 +90,7 @@ var dependencies: Tree
 
 func _dependencies(layout: VBoxContainer) -> void:
 	dependencies = Tree.new()
+	dependencies.resized.connect(_refresh_previews, CONNECT_DEFERRED)
 	layout.add_child(dependencies)
 	table_body = Panel.new()
 	table_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -112,7 +113,7 @@ func _dependencies(layout: VBoxContainer) -> void:
 	var root := dependencies.create_item()
 	for col in range(4):
 		dependencies.set_column_clip_content(col, true)
-		dependencies.set_column_expand_ratio(col, [21, 23, 13, 43][col])
+		dependencies.set_column_expand_ratio(col, [23, 25, 14, 38][col])
 	# A regular row keeps the header aligned with the same cell padding and font.
 	table_header = _table_row(root)
 	dependencies.draw.connect(_draw_table)
@@ -127,10 +128,6 @@ func _dependencies(layout: VBoxContainer) -> void:
 		item.set_text(3, "Automatic")
 		item.set_text_overrun_behavior(3, TextServer.OVERRUN_TRIM_ELLIPSIS)
 		var select := Button.new()
-		select.flat = true
-		# Use compact button styles so the hit area stays inside the icon cell.
-		for state in ["normal", "hover", "pressed", "disabled", "hover_pressed"]:
-			select.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 		select.add_theme_color_override("icon_hover_color", EditorInterface.get_editor_theme().get_color("accent_color", "Editor"))
 		select.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		select.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -314,7 +311,7 @@ func _place_folder_buttons() -> void:
 	for key in rows:
 		var cell := dependencies.get_item_area_rect(rows[key], 3)
 		var button: Button = folder_buttons[key]
-		var side := minf(cell.size.y, roundf(22 * EditorInterface.get_editor_scale()))
+		var side := minf(cell.size.y, roundf(26 * EditorInterface.get_editor_scale()))
 		button.size = Vector2.ONE * side
 		button.position = (cell.position + Vector2(dependencies.get_theme_constant("inner_item_margin_left") + (button.icon.get_width() - side) / 2, (cell.size.y - side) / 2)).round()
 
@@ -524,6 +521,37 @@ func _style_status(item: TreeItem) -> void:
 	item.set_custom_color(1, dependencies.get_theme_color(color, "Editor"))
 
 
+func _refresh_previews() -> void:
+	for key in rows:
+		_update_preview(key)
+
+
+func _update_preview(key: String) -> void:
+	var path := _visible_path(key)
+	var item: TreeItem = rows[key]
+	var prefix := "  Install → " if pending.has(key) else "  "
+	var font := dependencies.get_theme_font("font")
+	var pixels := dependencies.get_theme_font_size("font_size")
+	var scale := EditorInterface.get_editor_scale()
+	var width := minf(246 * scale, dependencies.get_column_width(3) - 48 * scale)
+	var preview := path if path != "" else "Automatic"
+	if width > 0 and font.get_string_size(prefix + preview, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x > width:
+		# Keep the drive or root visible and give the final folder more room.
+		var low := 0
+		var high := mini(64, path.length() - 1)
+		while low < high:
+			var count := ceili((low + high) * 0.5)
+			var head := ceili(count * 0.38)
+			var candidate := path.left(head) + "…" + path.right(count - head)
+			if font.get_string_size(prefix + candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x <= width:
+				low = count
+			else:
+				high = count - 1
+		var first := ceili(low * 0.38)
+		preview = path.left(first) + "…" + path.right(low - first)
+	item.set_text(3, prefix + preview)
+
+
 func _state(key: String, value: String, detail: String, seconds := -1.0) -> void:
 	var item: TreeItem = rows[key]
 	var display := value
@@ -537,10 +565,7 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 	item.set_text(1, display)
 	_style_status(item)
 	item.set_text(2, "—" if seconds < 0 else ("<0.01 s" if seconds < 0.005 else "%.2f s" % seconds))
-	var path_text := _visible_path(key)
-	if pending.has(key):
-		path_text = "Install → " + path_text
-	item.set_text(3, path_text if path_text != "" else "Automatic")
+	_update_preview(key)
 	if pending.has(key):
 		item.set_custom_color(3, dependencies.get_theme_color("warning_color", "Editor"))
 	else:
@@ -1002,6 +1027,20 @@ func _refresh_theme() -> void:
 		item.set_icon(0, _tool_icon(key, colors[key], size))
 		var folder_icon := theme.get_icon("Folder", "EditorIcons")
 		folder_buttons[key].icon = folder_icon
+		for state in ["normal", "hover", "pressed", "disabled", "hover_pressed"]:
+			var tile := StyleBoxFlat.new()
+			tile.set_corner_radius_all(roundi(4 * EditorInterface.get_editor_scale()))
+			tile.set_border_width_all(1)
+			var ink := Color.WHITE if dark else Color.BLACK
+			tile.border_color = Color(ink, 0.16)
+			tile.bg_color = Color(ink, 0.12)
+			if state == "hover":
+				tile.bg_color = Color(ink, 0.22)
+			elif state == "pressed" or state == "hover_pressed":
+				tile.bg_color = Color(accent, 0.28)
+			elif state == "disabled":
+				tile.bg_color = Color(ink, 0.04)
+			folder_buttons[key].add_theme_stylebox_override(state, tile)
 		item.set_icon(3, folder_icon)
 		item.set_icon_modulate(3, Color.TRANSPARENT)
 		if item.get_text(1) != "":
@@ -1035,7 +1074,7 @@ func _apply_spacing(layout: VBoxContainer, toolbar: HBoxContainer) -> void:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Setup  ·  0.1.8.0"
+	window.title = "C++ Setup  ·  0.1.8.1"
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().accessibility_description = "Close this window without stopping the build."
 	window.exclusive = false
@@ -1178,11 +1217,11 @@ func _open() -> void:
 				status.text = "CppHello is ready."
 			output.text = "Project    %s\nCache     %s" % [ProjectSettings.globalize_path("res://native_game"), cache]
 	var available := EditorInterface.get_base_control().get_viewport_rect().size
-	var preferred := Vector2(920, 560) * EditorInterface.get_editor_scale()
+	var preferred := Vector2(840, 530) * EditorInterface.get_editor_scale()
 	var target := Vector2i(preferred.min(available * 0.88))
 	# Leave space for the live log even with both tool paths open.
 	var compact := target.y < 505 * EditorInterface.get_editor_scale()
-	var weights := [25, 29, 16, 30] if target.x < 720 * EditorInterface.get_editor_scale() else [21, 23, 13, 43]
+	var weights := [25, 29, 16, 30] if target.x < 720 * EditorInterface.get_editor_scale() else [23, 25, 14, 38]
 	for col in range(4):
 		dependencies.set_column_expand_ratio(col, weights[col])
 	subtitle.visible = not compact
@@ -1530,7 +1569,7 @@ func _worker_exit() -> void:
 func _register() -> void:
 	if not choices.has("sdk"):
 		folders.sdk = ProjectSettings.globalize_path("res://native_game/godot-cpp")
-		rows.sdk.set_text(3, folders.sdk)
+		_update_preview("sdk")
 	if hovered == rows.sdk and row_tip.visible:
 		_show_row_tip()
 	# Let the editor discover the descriptor. An explicit load here would race

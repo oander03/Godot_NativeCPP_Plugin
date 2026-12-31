@@ -264,6 +264,9 @@ func _test_feedback() -> bool:
 		return false
 	folders.scons = long_path
 	_state("scons", "Verified", "Installed")
+	var preview: String = rows.scons.get_text(3).strip_edges()
+	if not preview.contains("…") or not preview.begins_with(long_path.left(3)) or not preview.ends_with(long_path.right(5)):
+		return false
 	dependencies.gui_input.emit(motion)
 	for frame in range(3):
 		await get_tree().process_frame

@@ -1,4 +1,8 @@
-# v0.1.8.0 implementation notes
+# v0.1.8.1 implementation notes
+
+## 0.1.8.1 dialog
+
+Godot 4.8 headless on Linux passed the dialog checks at 1440×900 and 800×600, including middle truncation and full path tooltips.
 
 ## 0.1.8.0 folder selection
 
