@@ -1,5 +1,7 @@
 """Editor-only installer. Generated projects use plain SCons without this file."""
 import argparse
+import faulthandler
+import traceback
 import contextlib
 import hashlib
 import json
@@ -41,7 +43,7 @@ def safe_dir(path):
 
 def extract(archive, target, check, sdk_root=None):
     """Only create regular files and directories in a new, private staging tree."""
-    with zipfile.ZipFile(archive) as z:
+    with retry_busy(lambda: zipfile.ZipFile(archive)) as z:
         entries = z.infolist()
         size = sum(i.file_size for i in entries)
         if size > 1024 * MIB or len(entries) > 30000:
@@ -83,12 +85,30 @@ class SecureRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def retry_busy(operation):
+    """A Windows scanner can briefly hold a newly created download or status file."""
+    for pause in (0.04, 0.08, 0.16, 0.32, 0.64):
+        try:
+            return operation()
+        except PermissionError:
+            time.sleep(pause)
+    return operation()
+
+
+def publish_file(path, data):
+    # Readers never touch the writer's handle. Final paths are immutable.
+    temp = path.with_name(path.name + ".part")
+    retry_busy(lambda: temp.write_bytes(data))
+    retry_busy(lambda: temp.replace(path))
+
+
 class Job:
     def __init__(self, options, log):
         self.opt = options
         self.log = log
         self.offset = 0
         self.sequence = 0
+        self.step_number = 0
         self.active = None
         self.env = os.environ.copy()
         for key in ("PYTHONPATH", "PYTHONHOME", "SCONSFLAGS", "SCONS_LIB_DIR",
@@ -111,9 +131,11 @@ class Job:
         end = data.rfind(b"\n") + 1
         if not end:
             return
-        temp = self.opt.job / "terminal.part"
-        temp.write_bytes(data[:end])
-        temp.replace(self.opt.job / f"terminal-{self.sequence}.txt")
+        try:
+            publish_file(self.opt.job / f"terminal-{self.sequence}.txt", data[:end])
+        except OSError:
+            # The next poll retries the same bytes. Never abort a build over UI output.
+            return
         self.offset += end
         self.sequence += 1
 
@@ -121,9 +143,14 @@ class Job:
         if not self.active:
             return
         seconds = time.monotonic() - self.started
-        with (self.opt.job / "steps.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps([self.active, state, seconds, detail]) + "\n")
-        self.say(f"[{time.strftime('%H:%M:%S')}] {self.active}  {state}  {detail}  ({seconds:.2f} s)")
+        payload = json.dumps([self.active, state, seconds, detail]).encode("utf-8")
+        try:
+            publish_file(self.opt.job / f"step-{self.step_number}.json", payload)
+            self.step_number += 1
+        except OSError as error:
+            self.say(f"Progress update delayed: {error}")
+        extra = "" if detail.startswith(state) else detail
+        self.say(f"[{time.strftime('%H:%M:%S')}] {self.active}  {state}  {extra}  ({seconds:.2f} s)")
 
     def begin(self, name):
         self.started = time.monotonic()
@@ -157,9 +184,11 @@ class Job:
         self.event("Downloading")
         self.say(f"Getting {filename} from {url.split('/')[2]}")
         opener = urllib.request.build_opener(SecureRedirect())
-        with tempfile.TemporaryDirectory(dir=self.opt.cache) as temp:
-            temp_file = Path(temp) / "download"
-            with opener.open(url, timeout=20) as response, temp_file.open("xb") as out:
+        # A single file can be promoted without removing a temp directory after download.
+        fd, partial = tempfile.mkstemp(dir=self.opt.cache, suffix=".part")
+        temp_file = Path(partial)
+        try:
+            with os.fdopen(fd, "wb") as out, opener.open(url, timeout=20) as response:
                 if response.status != 200:
                     raise OSError(f"HTTP {response.status} for {filename}")
                 length = int(response.headers.get("Content-Length", "0"))
@@ -176,9 +205,12 @@ class Job:
                     raise OSError("Incomplete download. Retry setup.")
             if digest(temp_file) != package["sha256"]:
                 raise ValueError(f"Checksum mismatch for {filename}. Download discarded.")
-            temp_file.replace(path)
-            self.origin = "Downloaded " + time.strftime("%H:%M:%S")
-            self.event("Downloaded", self.origin)
+            retry_busy(lambda: temp_file.replace(path))
+        finally:
+            with contextlib.suppress(OSError):
+                temp_file.unlink(missing_ok=True)
+        self.origin = "Downloaded " + time.strftime("%H:%M:%S")
+        self.event("Downloaded", self.origin)
         return path
 
     def install(self, name, dest, required):
@@ -204,7 +236,7 @@ class Job:
             if name == "sdk":
                 (base / ".gdignore").touch()
             self.check()
-            base.rename(dest)
+            retry_busy(lambda: base.rename(dest))
         return dest
 
     def run(self, args, cwd, timeout=3600):
@@ -291,6 +323,7 @@ class Job:
         self.begin("scons")
         self.install("scons", scons, ["SCons/__main__.py", "SCons/Script/__init__.py"])
         self.verified()
+        (self.opt.job / "building").touch()
         self.say("Building template_debug with SCons 4.9.1. First builds take longer.")
         safe_dir(root / ".staging")
         safe_dir(root / "bin")
@@ -380,20 +413,28 @@ def main():
     opt = parser.parse_args()
     safe_dir(opt.job)
     start = time.monotonic()
-    with (opt.job / "output.log").open("w", encoding="utf-8", buffering=1) as log:
-        job = Job(opt, log)
+    status = "error"
+    with (opt.job / "worker.log").open("w", encoding="utf-8") as diagnostics:
+        faulthandler.enable(file=diagnostics)
         try:
-            job.begin("python")
-            job.execute()
-            status = "ok"
-        except Exception as error:
-            job.event("Unverified", "Cancelled" if isinstance(error, InterruptedError) else "Failed")
-            job.say(f"{type(error).__name__} • {error}")
-            status = "error"
-        job.say(f"Elapsed {time.monotonic() - start:.1f} s")
-    result = opt.job / "result.tmp"
-    result.write_text(status, encoding="ascii")
-    result.replace(opt.job / "result")
+            with (opt.job / "output.log").open("w", encoding="utf-8", buffering=1) as log:
+                job = Job(opt, log)
+                try:
+                    job.begin("python")
+                    job.execute()
+                    status = "ok"
+                except Exception as error:
+                    # Persist the original cause before attempting any more UI writes.
+                    traceback.print_exc(file=diagnostics)
+                    diagnostics.flush()
+                    job.say(f"{type(error).__name__} • {error}")
+                    job.event("Unverified", "Cancelled" if isinstance(error, InterruptedError) else "Failed")
+                job.say(f"Elapsed {time.monotonic() - start:.1f} s")
+        except Exception:
+            traceback.print_exc(file=diagnostics)
+        finally:
+            faulthandler.disable()
+    publish_file(opt.job / "result", status.encode("ascii"))
     return int(status != "ok")
 
 

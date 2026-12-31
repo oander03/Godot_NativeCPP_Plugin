@@ -38,6 +38,8 @@ var rows := {}
 var active := ""
 var started := 0
 var seen := 0
+var retried_wheel := false
+var stopped_at := 0
 var boot_log := ""
 var python_source := "Installed"
 
@@ -117,24 +119,28 @@ func _inventory(reset := false) -> void:
 
 
 func _steps() -> void:
-	var path := job.path_join("steps.jsonl")
-	if FileAccess.file_exists(path):
-		var lines := FileAccess.get_file_as_string(path).split("\n")
-		while seen < lines.size() - 1:
-			var item = JSON.parse_string(lines[seen])
-			seen += 1
-			if not item is Array or item.size() != 4 or not rows.has(item[0]):
-				continue
-			var key: String = item[0]
-			var seconds: float = item[2]
-			if key == "python":
-				seconds = (Time.get_ticks_msec() - started) / 1000.0
-				if item[1] == "Verified":
-					item[3] = python_source
-			else:
-				started = Time.get_ticks_msec() - roundi(seconds * 1000)
-			active = "" if item[1] in ["Verified", "Unverified"] else key
-			_state(key, item[1], item[3], seconds)
+	while true:
+		var path := job.path_join("step-%d.json" % seen)
+		if not FileAccess.file_exists(path):
+			break
+		var file := FileAccess.open(path, FileAccess.READ)
+		if not file:
+			break
+		var item = JSON.parse_string(file.get_as_text())
+		file.close()
+		seen += 1
+		if not item is Array or item.size() != 4 or not rows.has(item[0]):
+			continue
+		var key: String = item[0]
+		var seconds: float = item[2]
+		if key == "python":
+			seconds = (Time.get_ticks_msec() - started) / 1000.0
+			if item[1] == "Verified":
+				item[3] = python_source
+		else:
+			started = Time.get_ticks_msec() - roundi(seconds * 1000)
+		active = "" if item[1] in ["Verified", "Unverified"] else key
+		_state(key, item[1], item[3], seconds)
 	if active != "":
 		rows[active][2].text = "%.2f s" % ((Time.get_ticks_msec() - started) / 1000.0)
 
@@ -181,7 +187,7 @@ func _path_field(parent: Control, hint: String, key: String) -> LineEdit:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Scripting  •  Setup 0.1.4"
+	window.title = "C++ Scripting  •  Setup 0.1.5"
 	window.get_ok_button().text = "Close"
 	window.exclusive = false
 	EditorInterface.get_base_control().add_child(window)
@@ -321,6 +327,8 @@ func _begin() -> void:
 	status.text = "Checking the toolchain…"
 	_inventory(true)
 	seen = 0
+	retried_wheel = false
+	stopped_at = 0
 	active = "python"
 	started = Time.get_ticks_msec()
 	python_source = "Installed"
@@ -468,14 +476,56 @@ func _process(delta: float) -> void:
 	status.text = ("Cancelling…" if stopping else "Setting up and testing C++  •  %d s" % int(elapsed))
 	var result_path := job.path_join("result")
 	if FileAccess.file_exists(result_path):
+		var result := FileAccess.get_file_as_string(result_path)
+		if result.is_empty() and OS.is_process_running(pid):
+			return
+		_steps()
 		_read_terminal()
-		if FileAccess.get_file_as_string(result_path) == "ok":
+		if result == "ok":
 			_register()
 		else:
+			if not stopping:
+				_show_diagnostics()
 			_finish("Cancelled." if stopping else "Setup stopped. See the output below.")
 	elif not OS.is_process_running(pid):
-		if not FileAccess.file_exists(result_path):
-			_finish("Worker exited early. Check the Python path and cache permissions.")
+		if stopped_at == 0:
+			stopped_at = Time.get_ticks_msec()
+		elif Time.get_ticks_msec() - stopped_at > 750:
+			_worker_exit()
+
+
+func _show_diagnostics() -> void:
+	var path := job.path_join("worker.log")
+	if FileAccess.file_exists(path):
+		var detail := FileAccess.get_file_as_string(path).strip_edges()
+		if not detail.is_empty():
+			_append_terminal("\n" + detail.right(1600) + "\n")
+	_append_terminal("Job folder: " + job + "\n")
+
+
+func _worker_exit() -> void:
+	_steps()
+	_read_terminal()
+	if stopping:
+		_finish("Cancelled.")
+		return
+	_show_diagnostics()
+	var wheel := cache.path_join(str(packages.scons.url).get_file())
+	# Retry only a pre-build interruption. The worker checks the wheel hash again.
+	if active == "scons" and not retried_wheel and FileAccess.file_exists(wheel) and not FileAccess.file_exists(job.path_join("building")):
+		var retry_job := job + "-retry"
+		if DirAccess.make_dir_absolute(retry_job) == OK:
+			_append_terminal("SCons setup interrupted. Retrying once with the cached wheel…\n")
+			job = retry_job
+			retried_wheel = true
+			stopped_at = 0
+			next_batch = 0
+			seen = 0
+			active = "python"
+			started = Time.get_ticks_msec()
+			_launch()
+			return
+	_finish("Worker exited during %s. See the job folder above." % DEPS.get(active, "build"))
 
 
 func _register() -> void:

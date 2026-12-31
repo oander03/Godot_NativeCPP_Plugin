@@ -1,4 +1,4 @@
-# C++ Scripting v0.1.4
+# C++ Scripting v0.1.5
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
@@ -45,3 +45,7 @@ The second command runs a real build in a temporary project. It downloads prereq
 The four rows show Python, the C++ compiler, godot-cpp and SCons. Opening the dialog checks local files and the SDK API hash without executing installed tools. Verified on opening means the expected files were found. The build action checks the selected Python, tests C++17 compilation and linking, checks SDK files and runs the pinned SCons build. Unverified means a dependency is missing or a check failed.
 
 During setup the active row shows progress and elapsed time. The final column distinguishes an installed dependency, a package unpacked from cache and a new download with its local completion time. Elapsed time includes checks and unpacking. Python includes startup and any portable download. Results are for the current run. Earlier runs have logs under Open cache → jobs. The terminal displays the full current build output.
+
+## Recovering from an interrupted SCons download
+
+Keep the wheel in the cache and click Build & Verify. The worker checks its SHA-256 digest before extracting it. If the worker exits unexpectedly during SCons setup with a wheel available, Godot retries once in a separate job folder. This retry is disabled after compilation begins and on cancellation. For an error, the terminal lists the job folder. Check output.log for build messages and worker.log for Python diagnostics. A forcefully terminated process might leave an empty diagnostic file.

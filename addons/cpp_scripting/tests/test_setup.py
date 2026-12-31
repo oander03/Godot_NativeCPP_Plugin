@@ -7,6 +7,8 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+import json
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -47,6 +49,39 @@ print('finished', flush=True)
         batches = sorted(self.root.glob("terminal-*.txt"))
         self.assertGreaterEqual(len(batches), 2)
         self.assertEqual(b"".join(p.read_bytes() for p in batches), path.read_bytes())
+
+    def test_progress_files_are_immutable(self):
+        self.job.begin("scons")
+        first = self.root / "step-0.json"
+        with first.open("rb") as reader:
+            self.job.event("Unpacking")
+            self.assertEqual(json.load(reader)[1], "Checking")
+        self.assertEqual(json.loads((self.root / "step-1.json").read_text())[1], "Unpacking")
+        self.assertFalse(list(self.root.glob("*.part")))
+
+    def test_progress_error_does_not_abort_install(self):
+        with patch.object(installer, "publish_file", side_effect=PermissionError("busy")):
+            self.job.begin("scons")
+        self.job.verified()
+        self.assertEqual(json.loads((self.root / "step-0.json").read_text())[1], "Verified")
+
+    def test_retry_transient_lock(self):
+        with patch.object(installer.time, "sleep"):
+            with patch.object(Path, "replace", side_effect=[PermissionError("locked"), None]) as op:
+                installer.publish_file(self.root / "result", b"ok")
+                self.assertEqual(op.call_count, 2)
+
+    def test_cached_wheel_after_interruption(self):
+        path = self.root / "test.whl"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("SCons/__main__.py", "ok")
+        package = {"url": "https://example.org/test.whl", "sha256": installer.digest(path)}
+        with patch.dict(installer.PACKAGES, {"scons": package}):
+            dest = self.root / "scons"
+            self.job.begin("scons")
+            self.job.install("scons", dest, ["SCons/__main__.py"])
+            self.assertEqual(self.job.origin, "From cache")
+            self.assertEqual((dest / "SCons/__main__.py").read_text(), "ok")
 
     def test_traversal(self):
         for name in ["../escape", "sub/../../escape", "C:/escape", "/escape", "..\\escape"]:
