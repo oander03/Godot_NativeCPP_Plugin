@@ -1,4 +1,4 @@
-# v0.1.5.1 implementation notes
+# v0.1.6.0 implementation notes
 
 ## Scope and decisions
 
@@ -47,3 +47,7 @@ The worker publishes complete lines in ordered batches while subprocesses run. T
 ## 0.1.5 Cache recovery
 
 On Linux with Godot 4.8, an existing native_game rebuilt from a cache containing only jobs. A separate temporary editor test injected an abrupt process exit immediately after the SCons download. The editor restarted setup once, verified the saved wheel, unpacked SCons, rebuilt and called CppHello.greet(). No Windows machine was available to establish why the original process exited. Added regression tests for an existing wheel, file lock retries, isolated progress messages and progress write failure.
+
+## 0.1.6.0 Setup dialog
+
+Godot 4.8 headless Linux checks covered layout, toggling tool paths, 12-hour times, dependency locations, a single restart notice, 44 live compiler updates, and addon-free startup. Windows appearance still needs visual verification.

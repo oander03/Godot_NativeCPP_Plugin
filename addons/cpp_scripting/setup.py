@@ -283,6 +283,9 @@ class Job:
                 ("mingw" in triple or "windows-gnu" in triple) if WIN else "linux" in triple
             ):
                 return False
+            if self.origin == "Installed":
+                self.origin = "Custom" if self.opt.compiler else (
+                    "Cache" if Path(folder).resolve() == (self.opt.cache / PACKAGES["compiler"]["folder"] / "bin").resolve() else "System")
             self.say(f"Compiler   {exe}  ({triple})")
             self.env["PATH"] = str(folder) + os.pathsep + self.env.get("PATH", "")
             return True

@@ -44,29 +44,48 @@ var boot_log := ""
 var python_source := "Installed"
 
 
+func _clock(hour: int, minute: int) -> String:
+	return "%d:%02d %s" % [(hour + 11) % 12 + 1, minute, "am" if hour < 12 else "pm"]
+
+
+func _surface(tint: Color, padding: int) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = tint
+	box.set_corner_radius_all(roundi(6 * EditorInterface.get_editor_scale()))
+	box.set_content_margin_all(padding * EditorInterface.get_editor_scale())
+	return box
+
+
 func _dependencies(layout: VBoxContainer) -> void:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _surface(Color(0, 0, 0, 0.11), 12))
+	layout.add_child(panel)
 	var grid := GridContainer.new()
-	grid.columns = 4
+	grid.columns = 5
 	grid.add_theme_constant_override("h_separation", roundi(12 * EditorInterface.get_editor_scale()))
 	grid.add_theme_constant_override("v_separation", roundi(6 * EditorInterface.get_editor_scale()))
-	layout.add_child(HSeparator.new())
-	layout.add_child(grid)
+	panel.add_child(grid)
 	for key in ["", "python", "compiler", "sdk", "scons"]:
 		var cells := []
-		var titles := ["Dependency", "Status", "Elapsed", "Source / local time"]
-		for col in range(4):
+		var titles := ["Dependency", "Status", "Elapsed", "Location", "Downloaded"]
+		for col in range(5):
 			var cell := Label.new()
 			grid.add_child(cell)
 			cell.text = titles[col] if key == "" else (DEPS[key] if col == 0 else "—")
 			cell.clip_text = true
 			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			cell.size_flags_stretch_ratio = [1.2, 1.1, 0.8, 1.65][col]
+			cell.size_flags_stretch_ratio = [1.26, 1.23, 0.83, 0.90, 1.08][col]
 			if key == "":
-				cell.modulate.a = 0.72
+				cell.modulate.a = 0.78
+				cell.add_theme_font_size_override("font_size", roundi(13 * EditorInterface.get_editor_scale()))
+			if col in [2, 4]:
+				cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			elif col == 1:
+				cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			cells.append(cell)
 		if key != "":
 			rows[key] = cells
-	layout.add_child(HSeparator.new())
+
 
 
 func _state(key: String, value: String, detail: String, seconds := -1.0) -> void:
@@ -80,9 +99,43 @@ func _state(key: String, value: String, detail: String, seconds := -1.0) -> void
 	elif value == "Unverified":
 		color = Color("ffbb80") if dark else Color("964400")
 	cells[1].add_theme_color_override("font_color", color)
-	cells[2].text = "—" if seconds < 0 else "%.2f s" % seconds
-	cells[3].text = detail
-	cells[3].tooltip_text = detail
+	cells[1].add_theme_stylebox_override("normal", _surface(Color(color, 0.105), 3))
+	cells[2].text = "—" if seconds < 0 else ("<0.01 s" if seconds < 0.005 else "%.2f s" % seconds)
+	var location := "—"
+	if key == "sdk":
+		location = "Project"
+	elif key == "scons":
+		location = "Cache"
+	elif key == "python":
+		if custom_python.text.strip_edges() != "":
+			location = "Custom"
+		elif OS.get_name() == "Windows" and FileAccess.file_exists(cache.path_join(packages.python.folder).path_join("python.exe")):
+			location = "Cache"
+		else:
+			location = "System"
+	elif key == "compiler":
+		location = "Custom" if custom_bin.text.strip_edges() != "" else "System"
+		if detail in ["System", "Cache", "Custom"]:
+			location = detail
+		elif detail == "From cache" or detail.begins_with("Downloaded "):
+			location = "Cache"
+	if detail.begins_with("Downloaded "):
+		var parts := detail.trim_prefix("Downloaded ").split(":")
+		if parts.size() >= 2:
+			var stamp := _clock(int(parts[0]), int(parts[1]))
+			cells[4].text = stamp
+			EditorInterface.get_editor_settings().set_project_metadata(CACHE_KEY, key + "_download", stamp)
+	if value == "Verified":
+		cells[3].text = location
+		if location in ["Cache", "Project"]:
+			cells[4].text = EditorInterface.get_editor_settings().get_project_metadata(CACHE_KEY, key + "_download", "—")
+		else:
+			cells[4].text = "—"
+	elif value == "Unverified":
+		cells[3].text = "—"
+		cells[4].text = "—"
+		cells[1].tooltip_text = detail
+	cells[3].tooltip_text = cells[3].text
 
 
 func _inventory(reset := false) -> void:
@@ -92,6 +145,7 @@ func _inventory(reset := false) -> void:
 	var bin := custom_bin.text.strip_edges()
 	var has_py := FileAccess.file_exists(py) if py != "" else false
 	var has_cc := false
+	var cc_location := "System"
 	paths.append(cache.path_join(packages.compiler.folder).path_join("bin"))
 	paths.append(cache.path_join(packages.python.folder))
 	if bin != "":
@@ -106,7 +160,12 @@ func _inventory(reset := false) -> void:
 			for exe in ["g++", "gcc", "ar"]:
 				if not FileAccess.file_exists(folder.path_join(exe + (".exe" if win else ""))):
 					complete = false
-			has_cc = has_cc or complete
+			if complete and not has_cc:
+				has_cc = true
+				if bin != "":
+					cc_location = "Custom"
+				elif folder == cache.path_join(packages.compiler.folder).path_join("bin"):
+					cc_location = "Cache"
 	var sdk := "res://native_game/godot-cpp/"
 	var sc := cache.path_join(packages.scons.folder)
 	var found := {"python": has_py, "compiler": has_cc,
@@ -115,7 +174,7 @@ func _inventory(reset := false) -> void:
 	for key in DEPS:
 		if not reset and rows[key][2].text != "—" and (rows[key][1].text == "Verified") == found[key]:
 			continue
-		_state(key, "Verified" if found[key] else "Unverified", "Installed" if found[key] else "Missing")
+		_state(key, "Verified" if found[key] else "Unverified", (cc_location if key == "compiler" else "Installed") if found[key] else "Missing")
 
 
 func _steps() -> void:
@@ -187,7 +246,7 @@ func _path_field(parent: Control, hint: String, key: String) -> LineEdit:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Scripting  •  Setup 0.1.5.1"
+	window.title = "C++ Setup    ·    0.1.6.0"
 	window.get_ok_button().text = "Close"
 	window.exclusive = false
 	EditorInterface.get_base_control().add_child(window)
@@ -202,11 +261,21 @@ func _create_window() -> void:
 	layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_theme_constant_override("separation", roundi(9 * EditorInterface.get_editor_scale()))
 	scroll.add_child(layout)
-	summary = _label(layout, "")
-	summary.add_theme_font_size_override("font_size", roundi(18 * EditorInterface.get_editor_scale()))
-	_label(layout, "Setup downloads missing tools and runs native code. Only build projects you trust.")
+	var header := HBoxContainer.new()
+	layout.add_child(header)
+	var heading := Label.new()
+	heading.text = "Dependencies"
+	heading.add_theme_font_override("font", EditorInterface.get_base_control().get_theme_font("bold", "EditorFonts"))
+	heading.add_theme_font_size_override("font_size", roundi(19 * EditorInterface.get_editor_scale()))
+	header.add_child(heading)
+	summary = _label(header, "")
+	summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	summary.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	summary.modulate.a = 0.78
+	_label(layout, "Setup runs native code. Only build projects you trust.")
 	_dependencies(layout)
 	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", roundi(8 * EditorInterface.get_editor_scale()))
 	layout.add_child(row)
 	offline = CheckBox.new()
 	offline.text = "Offline"
@@ -215,14 +284,17 @@ func _create_window() -> void:
 	var toggle := Button.new()
 	toggle.toggle_mode = true
 	toggle.text = "Tool paths"
+	toggle.icon = EditorInterface.get_base_control().get_theme_icon("Tools", "EditorIcons")
 	row.add_child(toggle)
 	var open_cache := Button.new()
 	open_cache.text = "Open cache"
+	open_cache.icon = EditorInterface.get_base_control().get_theme_icon("Folder", "EditorIcons")
 	open_cache.tooltip_text = cache
 	open_cache.pressed.connect(_open_cache)
 	row.add_child(open_cache)
 	var open_project := Button.new()
-	open_project.text = "Open source"
+	open_project.text = "Source files"
+	open_project.icon = EditorInterface.get_base_control().get_theme_icon("File", "EditorIcons")
 	open_project.pressed.connect(func():
 		var path := ProjectSettings.globalize_path("res://native_game")
 		OS.shell_open(path if DirAccess.dir_exists_absolute(path) else ProjectSettings.globalize_path("res://"))
@@ -232,17 +304,29 @@ func _create_window() -> void:
 	layout.add_child(advanced)
 	advanced.visible = false
 	toggle.toggled.connect(advanced.set_visible)
-	custom_bin = _path_field(advanced, "Compiler bin folder (blank for automatic detection)", "bin")
-	custom_python = _path_field(advanced, "Python executable (blank for automatic detection)", "python")
+	custom_bin = _path_field(advanced, "Compiler bin folder · Auto-detect", "bin")
+	custom_python = _path_field(advanced, "Python executable · Auto-detect", "python")
 	custom_bin.text_changed.connect(func(_value): _inventory(true))
 	custom_python.text_changed.connect(func(_value): _inventory(true))
-	status = _label(layout, "")
+	var log_header := HBoxContainer.new()
+	layout.add_child(log_header)
+	var caption := Label.new()
+	caption.text = "Build log"
+	caption.add_theme_font_override("font", EditorInterface.get_base_control().get_theme_font("bold", "EditorFonts"))
+	log_header.add_child(caption)
+	status = _label(log_header, "")
+	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	status.add_theme_color_override("font_color", EditorInterface.get_base_control().get_theme_color("accent_color", "Editor"))
 	progress = ProgressBar.new()
 	progress.show_percentage = false
 	progress.visible = false
 	layout.add_child(progress)
 	output = TextEdit.new()
 	output.editable = false
+	output.add_theme_font_override("font", EditorInterface.get_base_control().get_theme_font("source", "EditorFonts"))
+	output.add_theme_font_size_override("font_size", roundi(13 * EditorInterface.get_editor_scale()))
+	output.add_theme_stylebox_override("read_only", _surface(Color(0, 0, 0, 0.18), 9))
 	output.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	output.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	output.custom_minimum_size.y = 65 * EditorInterface.get_editor_scale()
@@ -256,17 +340,17 @@ func _create_window() -> void:
 
 func _open() -> void:
 	var version := Engine.get_version_info()
-	summary.text = "Godot %s   /   %s   /   %s" % [version.string, OS.get_name(), Engine.get_architecture_name()]
+	summary.text = "Godot %d.%d   ·   %s   ·   %s" % [version.major, version.minor, OS.get_name(), Engine.get_architecture_name()]
 	if not busy:
 		_inventory()
 		start.text = "Build & Verify" if FileAccess.file_exists(EXT) else "Set Up & Build"
 		if output.text.is_empty():
-			status.text = "Ready to set up C++."
+			status.text = "Ready to build."
 			if GDExtensionManager.is_extension_loaded(EXT) and ClassDB.can_instantiate(&"CppHello"):
-				status.text = "CppHello is registered in this editor."
-			output.text = "Project    %s\nCache     %s\n\nAfter setup, add CppHello to a scene and run it." % [ProjectSettings.globalize_path("res://native_game"), cache]
+				status.text = "CppHello is ready."
+			output.text = "Project    %s\nCache     %s" % [ProjectSettings.globalize_path("res://native_game"), cache]
 	var available := EditorInterface.get_base_control().get_viewport_rect().size
-	var preferred := Vector2(720, 615) * EditorInterface.get_editor_scale()
+	var preferred := Vector2(750, 645) * EditorInterface.get_editor_scale()
 	var target := Vector2i(preferred.min(available * 0.88))
 	window.min_size = target
 	window.popup_centered(target)
@@ -383,7 +467,8 @@ func _download_done(result: int, code: int, _headers: PackedStringArray, _body: 
 		_finish("Python download failed (HTTP %d, result %d). Retry or select a local Python." % [code, result])
 		return
 	python_source = "Downloaded " + Time.get_time_string_from_system()
-	boot_log += "Python  " + python_source + "\n"
+	var now := Time.get_time_dict_from_system()
+	boot_log += "Python downloaded at " + _clock(now.hour, now.minute) + "\n"
 	output.text = boot_log
 	_unpack_python(request.download_file)
 
@@ -474,7 +559,7 @@ func _process(delta: float) -> void:
 	if pid <= 0:
 		return
 	_read_terminal()
-	status.text = ("Cancelling…" if stopping else "Setting up and testing C++  •  %d s" % int(elapsed))
+	status.text = ("Cancelling…" if stopping else "Building and checking  ·  %d s" % int(elapsed))
 	var result_path := job.path_join("result")
 	if FileAccess.file_exists(result_path):
 		var result := FileAccess.get_file_as_string(result_path)
@@ -487,7 +572,7 @@ func _process(delta: float) -> void:
 		else:
 			if not stopping:
 				_show_diagnostics()
-			_finish("Cancelled." if stopping else "Setup stopped. See the output below.")
+			_finish("Cancelled." if stopping else "Build stopped. Check the log.")
 	elif not OS.is_process_running(pid):
 		if stopped_at == 0:
 			stopped_at = Time.get_ticks_msec()
@@ -537,14 +622,14 @@ func _register() -> void:
 	scanning = true
 	scan_started = false
 	elapsed = 0.0
-	status.text = "Build verified. Waiting for Godot to register the extension…"
+	status.text = "Loading the extension…"
 	_poll_registration()
 
 
 func _poll_registration() -> void:
 	var fs := EditorInterface.get_resource_filesystem()
 	if elapsed > 30.0:
-		_finish("Build verified. Reopen the project to finish registering CppHello.")
+		_finish("Reopen the project to load CppHello.")
 		return
 	if fs.is_scanning():
 		return
@@ -553,11 +638,11 @@ func _poll_registration() -> void:
 		fs.scan()
 		return
 	if was_loaded:
-		_finish("Build verified. Restart Godot to ensure the new version is loaded.")
+		_finish("Restart Godot to load the new build.")
 	elif GDExtensionManager.is_extension_loaded(EXT) and ClassDB.class_exists(&"CppHello") and ClassDB.can_instantiate(&"CppHello"):
 		_finish("Ready. Add CppHello to your scene and run it.")
 	elif elapsed > 5.0:
-		_finish("Build verified. Reopen the project to register CppHello.")
+		_finish("Reopen the project to load CppHello.")
 
 
 func _cancel() -> void:
@@ -581,7 +666,7 @@ func _finish(message: String) -> void:
 		_state(active, "Unverified", "Cancelled" if stopping else "Failed", (Time.get_ticks_msec() - started) / 1000.0)
 		active = ""
 	_read_terminal()
-	_append_terminal("\n" + message + "\n")
+
 	pid = -1
 	scanning = false
 	downloading = false
