@@ -1,0 +1,31 @@
+
+func _test_dialog() -> void:
+	await get_tree().create_timer(1.0).timeout
+	get_tree().root.content_scale_size = Vector2i(int(OS.get_environment("TEST_WIDTH")), int(OS.get_environment("TEST_HEIGHT")))
+	get_tree().root.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+	get_tree().root.gui_embed_subwindows = true
+	get_tree().root.size = get_tree().root.content_scale_size
+	window.force_native = false
+	await get_tree().process_frame
+	var first := Vector2i.ZERO
+	for attempt in range(2):
+		_open()
+		for frame in range(8):
+			var bounds := EditorInterface.get_base_control().get_viewport_rect().size
+			print("SIZE ", attempt, " ", frame, " ", window.size, " viewport ", bounds)
+			if window.size.y > bounds.y or window.size.x > bounds.x:
+				get_tree().quit(2)
+				return
+			await get_tree().process_frame
+		if window.size.y < 300:
+			get_tree().quit(4)
+			return
+		if attempt == 0:
+			first = window.size
+		elif first != window.size:
+			get_tree().quit(3)
+			return
+		window.hide()
+		await get_tree().process_frame
+	print("DIALOG_OK")
+	get_tree().quit()

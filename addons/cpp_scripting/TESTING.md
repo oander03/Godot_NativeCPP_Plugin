@@ -1,4 +1,4 @@
-# v0.1.1 implementation notes
+# v0.1.2 implementation notes
 
 ## Scope and decisions
 
@@ -31,3 +31,7 @@ Use a blank project at a short path. Enable C++ Scripting. Open the setup dialog
 ## 0.1.1 Windows path fix
 
 The installer strips the pinned godot-cpp archive wrapper before constructing paths, omits its example test project and uses a shorter temporary folder. With a 78-character project path the longest extraction path in the pinned SDK now takes 180 characters. The patch reuses the 0.1 cache and preserves the SDK license and build inputs. Regression checks ran on Linux. Windows execution still needs verification.
+
+## 0.1.2 Setup dialog
+
+The scrollable body isolates text wrapping from window sizing. First and second openings matched over eight frames each in headless Godot 4.8 using simulated 640×480 and 1600×900 viewports.

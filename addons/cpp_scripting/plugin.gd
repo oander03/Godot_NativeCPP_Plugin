@@ -75,13 +75,20 @@ func _path_field(parent: Control, hint: String, key: String) -> LineEdit:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Scripting  •  Setup 0.1.1"
+	window.title = "C++ Scripting  •  Setup 0.1.2"
 	window.get_ok_button().text = "Close"
 	window.exclusive = false
 	EditorInterface.get_base_control().add_child(window)
+	# Wrapped labels initially have zero available width. Keep their transient
+	# minimum height out of the dialog's size calculation.
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	window.add_child(scroll)
 	var layout := VBoxContainer.new()
+	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	layout.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_theme_constant_override("separation", roundi(9 * EditorInterface.get_editor_scale()))
-	window.add_child(layout)
+	scroll.add_child(layout)
 	summary = _label(layout, "")
 	summary.add_theme_font_size_override("font_size", roundi(18 * EditorInterface.get_editor_scale()))
 	_label(layout, "Create or rebuild native_game/ with godot-cpp 4.5 and SCons 4.9.1. Setup compiles and loads native code. Only run it in a project you trust.")
@@ -89,7 +96,7 @@ func _create_window() -> void:
 	if OS.get_name() == "Windows":
 		notes = "Setup downloads missing tools into your user cache, including portable Python and LLVM-MinGW if needed. Allow about 1.5 GB of free space."
 	_label(layout, notes)
-	var row := HBoxContainer.new()
+	var row := HFlowContainer.new()
 	layout.add_child(row)
 	offline = CheckBox.new()
 	offline.text = "Offline"
@@ -145,7 +152,11 @@ func _open() -> void:
 			if GDExtensionManager.is_extension_loaded(EXT) and ClassDB.can_instantiate(&"CppHello"):
 				status.text = "CppHello is registered in this editor."
 			output.text = "Project    %s\nCache     %s\n\nAfter setup, add CppHello to a scene and run it." % [ProjectSettings.globalize_path("res://native_game"), cache]
-	window.popup_centered_clamped(Vector2i(Vector2(675, 510) * EditorInterface.get_editor_scale()), 0.92)
+	var available := EditorInterface.get_base_control().get_viewport_rect().size
+	var preferred := Vector2(675, 510) * EditorInterface.get_editor_scale()
+	var target := Vector2i(preferred.min(available * 0.88))
+	window.min_size = target
+	window.popup_centered(target)
 
 
 func _open_cache() -> void:
