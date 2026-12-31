@@ -25,6 +25,15 @@ func _test_dialog() -> void:
 		elif first != window.size:
 			get_tree().quit(3)
 			return
+		var scroll := output.get_parent().get_parent() as ScrollContainer
+		for expanded in [true, false]:
+			custom_bin.get_parent().visible = expanded
+			for i in range(5):
+				await get_tree().process_frame
+			print("LAYOUT ", expanded, " ", scroll.size, " ", output.get_parent().size, " terminal ", output.size)
+			if scroll.get_v_scroll_bar().visible or window.size != first or output.size.y < 50:
+				get_tree().quit(5)
+				return
 		window.hide()
 		await get_tree().process_frame
 	print("DIALOG_OK")

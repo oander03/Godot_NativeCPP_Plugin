@@ -187,7 +187,7 @@ func _path_field(parent: Control, hint: String, key: String) -> LineEdit:
 
 func _create_window() -> void:
 	window = AcceptDialog.new()
-	window.title = "C++ Scripting  •  Setup 0.1.5"
+	window.title = "C++ Scripting  •  Setup 0.1.5.1"
 	window.get_ok_button().text = "Close"
 	window.exclusive = false
 	EditorInterface.get_base_control().add_child(window)
@@ -195,6 +195,7 @@ func _create_window() -> void:
 	# minimum height out of the dialog's size calculation.
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	window.add_child(scroll)
 	var layout := VBoxContainer.new()
 	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -244,7 +245,7 @@ func _create_window() -> void:
 	output.editable = false
 	output.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	output.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	output.custom_minimum_size.y = 145 * EditorInterface.get_editor_scale()
+	output.custom_minimum_size.y = 65 * EditorInterface.get_editor_scale()
 	layout.add_child(output)
 	start = window.add_button("Set Up & Build", true)
 	start.pressed.connect(_begin)
