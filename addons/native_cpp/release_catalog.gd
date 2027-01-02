@@ -20,14 +20,10 @@ var offline := false
 
 
 func _init() -> void:
-	cache = OS.get_cache_dir().path_join("native_cpp/0.1")
-	# Keep previous installations usable without moving tools or changing absolute paths.
-	var previous := OS.get_cache_dir().path_join("godot-cpp-setup/0.1")
-	if DirAccess.dir_exists_absolute(previous) and not DirAccess.dir_exists_absolute(cache):
-		cache = previous
+	cache = OS.get_cache_dir().path_join("NativeCPP/Cache")
 	var settings := EditorInterface.get_editor_settings()
 	if not settings.get_project_metadata(CACHE_KEY, "migrated", false):
-		for field in ["release_history", "sdk_paths", "local_tools", "versions", "identities", "selected_folders", "bin", "python", "offline"]:
+		for field in ["sdk_paths", "local_tools", "versions", "identities", "selected_folders", "bin", "python", "offline"]:
 			var saved = settings.get_project_metadata("cpp_scripting_v01", field, "__missing__")
 			if str(saved) != "__missing__" and str(settings.get_project_metadata(CACHE_KEY, field, "__missing__")) == "__missing__":
 				settings.set_project_metadata(CACHE_KEY, field, saved)
@@ -39,12 +35,8 @@ func _init() -> void:
 		if id != "default":
 			versions.python[id].required = _python_files(id)
 	import_catalog()
-	# Preserve old project-only entries without publishing project metadata to other projects.
-	var legacy: Dictionary = settings.get_project_metadata(CACHE_KEY, "release_history", {})
+	# Only validated cache entries may extend the bundled catalog.
 	for key in DEPS:
-		if legacy.has(key):
-			releases.get_or_add(key, {}).merge(legacy[key])
-		versions[key].merge(releases.get(key, {}))
 		latest[key] = newest(key)
 
 
@@ -142,6 +134,8 @@ func _fetch_release(key: String, url: String, extra := {}) -> void:
 			return
 		if result == HTTPRequest.RESULT_SUCCESS and code == 200:
 			_read_release(key, body, extra)
+		else:
+			warning.emit("Warning: Could not refresh %s (HTTP %d). Using local releases.\n" % [key, code])
 		if not extra.get("remaining", []).is_empty():
 			_fetch_digest(key, extra.remaining)
 	)
@@ -153,7 +147,10 @@ func _fetch_release(key: String, url: String, extra := {}) -> void:
 func _read_release(key: String, body: PackedByteArray, extra: Dictionary) -> void:
 	var raw := body.get_string_from_utf8()
 	var data = raw if key == "python" and extra.is_empty() else JSON.parse_string(raw)
-	if data == null:
+	var listing := extra.is_empty()
+	var expects_array := key in ["compiler", "llvm"] or (key == "sdk" and listing)
+	if not (key == "python" and listing) and not (data is Array if expects_array else data is Dictionary):
+		warning.emit("Warning: Invalid %s response. Using local releases.\n" % key)
 		return
 	if key in ["python", "sdk"] and extra.is_empty():
 		var candidates := _python_versions(raw) if key == "python" else _sdk_versions(data)
@@ -165,14 +162,15 @@ func _read_release(key: String, body: PackedByteArray, extra: Dictionary) -> voi
 
 	match key:
 		"compiler", "llvm":
-			if not data is Array:
-				return
 			_read_compilers(data, key == "compiler")
 		"scons":
-			_read_wheels(data.get("releases", {}))
+			if data.get("releases") is Dictionary:
+				_read_wheels(data.releases)
 		"python":
-			var digest: Dictionary = data.get("messageSignature", {}).get("messageDigest", {})
-			if digest.get("algorithm") != "SHA2_256":
+			if not data.get("messageSignature") is Dictionary:
+				return
+			var digest = data.messageSignature.get("messageDigest")
+			if not digest is Dictionary or digest.get("algorithm") != "SHA2_256" or not digest.get("digest") is String:
 				return
 			var id: String = extra.version
 			_record_version(key, id, {"label":"Python " + id, "folder":"python-" + id, "url":extra.url,
@@ -189,7 +187,6 @@ func _read_release(key: String, body: PackedByteArray, extra: Dictionary) -> voi
 				"url":"https://codeload.github.com/godotengine/godot-cpp/zip/" + extra.commit,
 				"commit":extra.commit, "api_sha256":hash.finish().hex_encode()})
 	checked[key] = Time.get_unix_time_from_system()
-	EditorInterface.get_editor_settings().set_project_metadata(CACHE_KEY, "release_history", releases.duplicate(true))
 	releases_changed.emit("compiler" if key == "llvm" else key)
 
 
@@ -199,9 +196,11 @@ func _read_compilers(data: Array, gcc: bool) -> void:
 	var rx := RegEx.create_from_string("^winlibs-x86_64-posix-seh-gcc-([0-9]+[.][0-9]+[.][0-9]+)-mingw-w64ucrt-[0-9.r-]+[.]zip$"
 			if gcc else "^llvm-mingw-([0-9]{8})-ucrt-x86_64[.]zip$")
 	for release in data:
-		if release.get("draft", false) or release.get("prerelease", false):
+		if not release is Dictionary or not release.get("assets") is Array or release.get("draft", false) or release.get("prerelease", false):
 			continue
 		for asset in release.get("assets", []):
+			if not asset is Dictionary or not asset.get("name") is String or not asset.get("browser_download_url") is String or not asset.get("digest") is String:
+				continue
 			var hit := rx.search(asset.name)
 			if not hit or not str(asset.get("digest", "")).begins_with("sha256:") or not asset.browser_download_url.begins_with(prefix):
 				continue
@@ -219,11 +218,13 @@ func _read_compilers(data: Array, gcc: bool) -> void:
 func _read_wheels(entries: Dictionary) -> void:
 	var stable := RegEx.create_from_string("^4[.][0-9]+[.][0-9]+$")
 	for id in entries:
-		if not stable.search(id) or int(id.get_slice(".", 1)) < 5:
+		if not entries[id] is Array or not stable.search(id) or int(id.get_slice(".", 1)) < 5:
 			continue
 		for file in entries[id]:
-			if file.filename.to_lower() == "scons-" + id + "-py3-none-any.whl" and not file.yanked and file.url.begins_with("https://files.pythonhosted.org/"):
-				_record_version("scons", id, {"label":"SCons " + id, "folder":"scons-" + id, "url":file.url, "sha256":file.digests.sha256})
+			if not file is Dictionary or not file.get("filename") is String or not file.get("url") is String or not file.get("digests") is Dictionary:
+				continue
+			if file.filename.to_lower() == "scons-" + id + "-py3-none-any.whl" and not file.get("yanked", true) and file.url.begins_with("https://files.pythonhosted.org/"):
+				_record_version("scons", id, {"label":"SCons " + id, "folder":"scons-" + id, "url":file.url, "sha256":file.digests.get("sha256")})
 				break
 
 
@@ -242,6 +243,8 @@ func _sdk_versions(tags: Array) -> Array:
 	var candidates := []
 	var rx := RegEx.create_from_string("^godot-(4[.][0-9]+(?:[.][0-9]+)?)-stable$")
 	for tag in tags:
+		if not tag is Dictionary or not tag.get("name") is String or not tag.get("commit") is Dictionary or not tag.commit.get("sha") is String:
+			continue
 		var hit := rx.search(tag.name)
 		if not hit:
 			continue
@@ -269,7 +272,23 @@ func _fetch_digest(key: String, candidates: Array) -> void:
 
 # One immutable entry per release lets concurrent projects refresh independently.
 func import_catalog() -> void:
-	var directory := cache.path_join("catalog")
+	_import_from(cache.path_join("catalog"))
+	for previous in previous_caches():
+		_import_from(previous.path_join("catalog"))
+
+
+func previous_caches() -> Array[String]:
+	var result: Array[String] = []
+	var root := OS.get_cache_dir()
+	if cache == root.path_join("NativeCPP/Cache"):
+		for old in ["native_cpp/0.1", "godot-cpp-setup/0.1"]:
+			var path := root.path_join(old)
+			if DirAccess.dir_exists_absolute(path):
+				result.append(path)
+	return result
+
+
+func _import_from(directory: String) -> void:
 	if not DirAccess.dir_exists_absolute(directory):
 		return
 	var changed := {}
@@ -278,13 +297,14 @@ func import_catalog() -> void:
 			continue
 		var key := name.get_slice("_", 0)
 		var id := name.get_basename().trim_prefix(key + "_")
-		if not versions.has(key) or versions[key].has(id):
+		if not versions.has(key) or versions[key].has(id) or id in ["auto", "local", "unknown"]:
 			continue
 		var parser := JSON.new()
 		if parser.parse(FileAccess.get_file_as_string(directory.path_join(name))) != OK or not parser.data is Dictionary:
 			continue
 		var pkg: Dictionary = parser.data
 		if not _valid_release(key, id, pkg):
+			warning.emit("Warning: Ignored invalid cached release " + name + "\n")
 			continue
 		if key == "sdk" and int(id.get_slice(".", 1)) > Engine.get_version_info().minor:
 			continue
@@ -303,10 +323,52 @@ func _valid_release(key: String, id: String, pkg: Dictionary) -> bool:
 	for field in ["url", "folder", "label"]:
 		if not pkg.get(field) is String or pkg[field].is_empty():
 			return false
+	var allowed := ["url", "folder", "label", "sha256"]
+	match key:
+		"python": allowed.append("required")
+		"compiler": allowed.append_array(["expected", "archive_root"])
+		"sdk": allowed = ["url", "folder", "label", "commit", "api_sha256", "project_folder"]
+	for field in pkg:
+		if field not in allowed:
+			return false
 	if not pkg.folder.is_valid_filename() or pkg.folder in [".", ".."] or not id.is_valid_filename():
 		return false
-	var hosts := {"sdk":"codeload.github.com", "python":"www.python.org", "compiler":"github.com", "scons":"files.pythonhosted.org"}
-	return pkg.url.begins_with("https://" + hosts[key] + "/")
+	# Keep paths and executable layouts tied to their upstream release.
+	var url: String = pkg.url
+	var filename := url.get_file()
+	if not filename.is_valid_filename() or "%" in url or "?" in url or "#" in url or "\\" in url or "/../" in url:
+		return false
+	match key:
+		"python":
+			return (RegEx.create_from_string("^3[.][0-9]+[.][0-9]+$").search(id) != null
+					and pkg.folder == "python-" + id and pkg.label == "Python " + id
+					and pkg.get("required") == _python_files(id)
+					and url == "https://www.python.org/ftp/python/%s/python-%s-embed-amd64.zip" % [id, id])
+		"scons":
+			return (RegEx.create_from_string("^4[.][0-9]+[.][0-9]+$").search(id) != null
+					and pkg.folder == "scons-" + id and pkg.label == "SCons " + id
+					and url.begins_with("https://files.pythonhosted.org/packages/")
+					and filename.to_lower() == "scons-" + id + "-py3-none-any.whl" and not pkg.has("required"))
+		"sdk":
+			var commit = pkg.get("commit")
+			return (commit is String and commit.length() == 40 and commit.is_valid_hex_number(false)
+					and RegEx.create_from_string("^4[.][0-9]+([.][0-9]+)?$").search(id) != null
+					and pkg.folder == "godot-cpp-" + commit and pkg.label == "godot-cpp " + id
+					and pkg.get("project_folder") == "godot-cpp-" + id and not pkg.has("required")
+					and url == "https://codeload.github.com/godotengine/godot-cpp/zip/" + commit)
+		"compiler":
+			var v := id.get_slice("-", 1)
+			if id.begins_with("gcc-"):
+				return (RegEx.create_from_string("^gcc-[0-9]+[.][0-9]+[.][0-9]+$").search(id) != null
+						and pkg.folder == id and pkg.label == "GCC " + v and pkg.get("expected") == pkg.label
+						and pkg.get("archive_root") == "mingw64" and filename.ends_with(".zip")
+						and filename.begins_with("winlibs-x86_64-posix-seh-gcc-" + v + "-mingw-w64ucrt-")
+						and url.begins_with("https://github.com/brechtsanders/winlibs_mingw/releases/download/"))
+			return (RegEx.create_from_string("^llvm-[0-9]{8}$").search(id) != null
+					and pkg.folder == "llvm-mingw-" + v + "-ucrt-x86_64" and pkg.label == "LLVM-MinGW " + v
+					and not pkg.has("archive_root") and filename == pkg.folder + ".zip"
+					and url.begins_with("https://github.com/mstorsjo/llvm-mingw/releases/download/"))
+	return false
 
 
 func _cache_release(key: String, id: String, pkg: Dictionary) -> void:
@@ -329,9 +391,14 @@ func _cache_release(key: String, id: String, pkg: Dictionary) -> void:
 
 func _record_version(key: String, id: String, pkg: Dictionary) -> void:
 	if not _valid_release(key, id, pkg):
+		warning.emit("Warning: Skipped invalid %s release metadata.\n" % key)
 		return
 	if releases.get(key, {}).has(id):
-		_cache_release(key, id, pkg)
+		if releases[key][id] != pkg:
+			warning.emit("Warning: Release details changed for %s. Keeping the saved version.\n" % pkg.label)
+		else:
+			_cache_release(key, id, pkg)
+		return
 	if versions[key].has(id) or defaults[key].folder == pkg.folder:
 		return
 	for option in versions[key].values():

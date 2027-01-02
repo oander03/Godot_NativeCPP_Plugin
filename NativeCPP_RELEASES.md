@@ -1,8 +1,18 @@
-﻿# NativeC++ release history
+# NativeC++ release history
 
-Formerly C++ Scripting. Covers 39 archived builds across 28 versions, newest version first. Within a version, named revisions appear in the order they shipped.
+Formerly C++ Scripting. Newest version first. Within a version, named revisions appear in the order they shipped.
+
+## 0.1.9.8
+
+- **Dependency updates** list local and cached copies of Python, GCC, godot-cpp and SCons. Updates replace the selected copy and give both local and cached installations a versioned folder name. On Windows, updates can move individual files if the directory rename is denied.
+- **Download safety** added a trust prompt with an offline option, download source hints and explicit approval for new godot-cpp commits. Restricted package sources and redirects, checked archive paths and sizes, and kept builds offline.
+- **Portability** moved downloads to NativeCPP/Cache under the user's OS cache directory. Reuse verified archives from earlier caches on demand. Test Windows linking with a DLL so MinGW works in folders with spaces.
 
 ## 0.1.9.7
+
+- **Architecture** separated installer presentation, tooltip handling, toolchain detection and release discovery from the editor plugin.
+
+## 0.1.9.6
 
 - **Rename** — Renamed the plugin, Tools command, window, documentation, test references and verification markers. Moved the addon to `addons/native_cpp` and the default cache to `native_cpp/0.1`. Imported prior settings, version choices, folders and Offline preference, and reused existing downloads.
 

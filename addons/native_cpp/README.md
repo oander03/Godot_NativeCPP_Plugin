@@ -1,10 +1,10 @@
-﻿# NativeC++ v0.1.9.7
+# NativeC++ v0.1.9.8
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
 ## Upgrading to NativeC++
 
-Disable the previous plugin and close Godot. Move its old addon folder outside the project before extracting this ZIP. Keep native_game, .cpp-deps and the tool cache in place. Enable NativeC++ when you reopen the project. The first launch imports previous settings and reuses the existing cache.
+Disable the previous plugin and close Godot. Move its old addon folder outside the project before extracting this ZIP. Keep native_game, .cpp-deps and the tool cache in place. Enable NativeC++ when you reopen the project. The first launch imports previous settings. See below for reuse of older downloads.
 
 ## Try it in a blank project
 
@@ -17,11 +17,30 @@ The first build compiles the bindings. Later builds reuse object files. The tool
 
 ## Selecting versions
 
+Each dependency menu lists detected installations as **(Local)** or **(Cache)** above the matching download. Hover to see the exact folder. Auto-pick checks the newest detected installations first. Select a folder once with the folder picker to add an installation outside the usual search locations.
+
+**Update** replaces the selected installation after verification. Local and cached installations move to a folder named for the new version under the same parent, with a numeric suffix if needed. A failed final check restores the previous installation. If Windows blocks deletion of the old empty directory, the installer reports it and uses the verified copy at the new path. If an earlier update left the current release in an older version folder, **Rename folder** reinstalls it with the correct name. A plain version installs a separate copy in the default destination, and the folder picker lets you choose another destination.
+
+Use the original installer or package manager for system Python and GCC. The in-place updater supports portable Windows Python, standalone GCC, unpacked SCons packages and godot-cpp release archives. The updater leaves Git checkouts and shared tool folders to their own update tools.
+
 Use the arrow at the right of a dependency name. The selection applies to the next build and is saved per project. The installer remembers valid godot-cpp folders per release and checks both native_game and .cpp-deps. Switching versions of other dependencies clears their custom paths. Pick a folder again to use another destination. Existing files stay in place. Selecting an existing Python or compiler folder returns that row to local tool detection. Open the installer only in trusted projects. It runs the selected Python and compiler and imports the selected SCons package during its background checks.
 
 Auto-pick checks stable release metadata on opening the installer and again on subsequent opens after six hours. It uses Python.org and WinLibs GCC on Windows, PyPI for SCons, and stable godot-cpp tags up to the editor minor version. Auto-pick stays first. The list sorts version numbers from newest to oldest, with GCC above LLVM-MinGW. The installer also checks the LLVM-MinGW release feed for manual selections. The bundled history includes Windows Python 3.12 and later, SCons 4.5.1 and later, and godot-cpp 4.3 and later. Availability depends on package format and verification metadata. Older releases may require an older Python or compiler. Explicit versions stay selected. Online refreshes save new release entries under Open Cache → catalog for all projects on this computer. The installer checks again when Offline is turned off. While the window stays open, failed feed checks retry every five minutes and successful checks refresh after six hours. Offline mode combines the saved entries with the bundled catalog. Installing offline requires a previously cached archive or an existing installation. Downloads and updates still require a click.
 
 The bundled dependencies.json and plain SConstruct describe the default setup. The editor uses a temporary build script for alternate bindings and stores the older SDK beside the default under native_game/godot-cpp-4.4.1. For a manual build using this option, point the SConscript call at that SDK and use the corresponding SCons version. Download URLs and SHA-256 values for alternate releases are in versions.json. Offline uses the same archive naming scheme for each version.
+
+## Download safety and cache
+
+On first opening the installer each editor session, review the trust warning. Continue only with a trusted project, plugin, toolchain and cache. **Use Offline** skips online release checks. Offline mode still runs local tools. **Build** uses local dependencies. Use the action on a dependency row to download it first. Hover over the action to review its source.
+
+**Open Cache** shows the exact location. All projects for the current user share one folder across plugin versions.
+
+- Windows uses `%LOCALAPPDATA%\NativeCPP\Cache`.
+- Linux uses `$XDG_CACHE_HOME/NativeCPP/Cache` (normally `~/.cache/NativeCPP/Cache`).
+
+On demand, the installer checks the old `godot-cpp-setup/0.1` and `native_cpp/0.1` caches for matching archives, including when offline. Only archives with a known, matching checksum are copied. Old installations stay in place. You can select a trusted existing installation with the folder picker. Keep the old cache until you have verified the new setup.
+
+A newly discovered godot-cpp release has no bundled archive checksum. Review the commit before accepting the download, or choose a bundled version. If a verification warning appears, check the source and retry with a trusted package.
 
 ## Requirements and downloads
 

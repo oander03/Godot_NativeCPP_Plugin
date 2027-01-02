@@ -1,4 +1,10 @@
-﻿# v0.1.9.7 rename checks
+# v0.1.9.8 download checks
+
+On Windows x86_64 with Godot 4.8, the dialog checks passed at 1440 x 900 and 800 x 600, including the offline trust choice and rejected release metadata. The Python suite passed 33 tests with two platform skips.
+
+For the offline upgrade check, a disposable addon copy allowed legacy lookup from a temporary empty cache. With no system compiler on PATH, the installer reused verified Python 3.15.3, GCC 16.2.0, SCons 4.11.1 and godot-cpp 4.5 archives. Cache and project paths contained spaces. Cancellation, custom folders, native compilation, verification and a standalone launch without the addon passed. Linux was not exercised for this version.
+
+# v0.1.9.6 rename checks
 
 NativeC++ replaces C++ Scripting in the plugin metadata, editor UI and addon directory. Check legacy settings and cache reuse when upgrading.
 

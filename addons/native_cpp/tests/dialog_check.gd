@@ -5,7 +5,7 @@ extends "res://addons/native_cpp/plugin.gd"
 func _enter_tree() -> void:
 	super()
 	catalog.cache = OS.get_environment("CPP_TEST_CACHE")
-	view.offline.button_pressed = true
+	view.offline.button_pressed = false
 	_test_dialog.call_deferred()
 
 
@@ -17,9 +17,19 @@ func _test_dialog() -> void:
 	get_tree().root.size = get_tree().root.content_scale_size
 	view.window.force_native = false
 	await get_tree().process_frame
+	_request_open()
+	if trusted or not prompt.visible or view.window.visible or not audits.is_empty():
+		get_tree().quit(43)
+		return
+	prompt.custom_action.emit("offline")
+	if not trusted or not catalog.offline or not catalog.fetching.is_empty():
+		get_tree().quit(44)
+		return
+	print("TRUST_OK")
 	var first := Vector2i.ZERO
 	for attempt in range(2):
-		_open()
+		if attempt:
+			_request_open()
 		for frame in range(8):
 			var bounds := EditorInterface.get_base_control().get_viewport_rect().size
 			print("SIZE ", attempt, " ", frame, " ", view.window.size, " viewport ", bounds)
@@ -363,13 +373,22 @@ func _test_catalog() -> bool:
 	if catalog._python_versions(listing) != ["3.99.0", "3.98.1"]:
 		return false
 	var pkg := {"filename":"scons-4.99.0-py3-none-any.whl", "yanked":false,
-		"url":"https://files.pythonhosted.org/test.whl", "digests":{"sha256":"a".repeat(64)}}
+		"url":"https://files.pythonhosted.org/packages/scons-4.99.0-py3-none-any.whl", "digests":{"sha256":"a".repeat(64)}}
 	var feed := JSON.stringify({"releases":{"4.99.0":[pkg]}}).to_utf8_buffer()
 	tools.apply_version("scons", "default")
 	catalog._read_release("scons", feed, {})
 	if catalog.latest.scons != "4.99.0" or tools.selected_versions.scons != "default":
 		return false
+	var invalid: Dictionary = catalog.versions.scons["4.99.0"].duplicate()
+	invalid.folder = "../outside"
+	if catalog._valid_release("scons", "4.99.0", invalid):
+		return false
+	catalog._read_release("compiler", '[null, {"assets":[{}]}]'.to_utf8_buffer(), {})
+	catalog._read_release("scons", '{"releases":{"4.99.0":[{}]}}'.to_utf8_buffer(), {})
+	invalid.folder = "scons-4.99.0"
+	invalid.sha256 = "b".repeat(64)
+	catalog._record_version("scons", "4.99.0", invalid)
 	catalog.versions.scons.erase("4.99.0")
 	catalog.import_catalog()
 	print("CATALOG_OK")
-	return catalog.package("scons", "4.99.0").url == pkg.url
+	return catalog.package("scons", "4.99.0").url == pkg.url and catalog.versions.scons["4.99.0"].sha256 == pkg.digests.sha256

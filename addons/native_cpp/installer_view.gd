@@ -1,4 +1,4 @@
-﻿@tool
+@tool
 extends Node
 ## Owns the native installer controls, drawing and pointer interactions.
 
@@ -262,6 +262,8 @@ func _make_versions(key: String) -> void:
 
 
 func _choice_label(key: String, id: String) -> String:
+	if tools.installed_copies(key).has(id):
+		return "%s (%s)" % [tools.installed_copies(key)[id], tools.installed_origin(id)]
 	match id:
 		"auto": return "Auto-pick"
 		"local": return tools.local_tools[key][1]
@@ -279,7 +281,9 @@ func populate_versions(key: String) -> void:
 	var match_id: String = tools.catalog.latest[key]
 	if automatic:
 		var detected := tools.dependency_name(key)
-		if not tools.alternatives.has(key) and "local" in ids and tools.identity_file(key) == tools.local_tools[key][0] and detected != tools.catalog.package(key, tools.catalog.latest[key]).label:
+		if tools.installed_copies(key).has(tools.folders.get(key, "")):
+			match_id = tools.folders[key]
+		elif not tools.alternatives.has(key) and "local" in ids and tools.identity_file(key) == tools.local_tools[key][0] and detected != tools.catalog.package(key, tools.catalog.latest[key]).label:
 			match_id = "local"
 		elif match_id not in ids:
 			match_id = "unknown"
@@ -293,7 +297,11 @@ func populate_versions(key: String) -> void:
 		if family_a != family_b:
 			return family_a == "GCC" or (family_b != "GCC" and family_a < family_b)
 		var order := first.get_slice(" ", 1).naturalnocasecmp_to(second.get_slice(" ", 1))
-		return a == "local" and b != "local" if order == 0 else order > 0
+		if order != 0:
+			return order > 0
+		if a.is_absolute_path() and b.is_absolute_path():
+			return a < b
+		return a == "local" or a.is_absolute_path()
 	)
 	ids.push_front("auto")
 	for id in ids:
@@ -302,7 +310,9 @@ func populate_versions(key: String) -> void:
 		menu.add_icon_item(_marker(kind), label)
 		var index := menu.item_count - 1
 		menu.set_item_metadata(index, id)
-		if id == "local":
+		if id.is_absolute_path():
+			menu.set_item_tooltip(index, id)
+		elif id == "local":
 			menu.set_item_tooltip(index, tools.local_tools[key][0])
 
 
@@ -317,13 +327,30 @@ func _add_action(key: String) -> void:
 		else:
 			install_requested.emit(key)
 	)
-	button.mouse_entered.connect(tip.dismiss)
+	button.mouse_entered.connect(func():
+		tip.dismiss()
+		button.set_meta("hint", install_hint(key))
+	)
+	tip.bind_button(button)
 	actions[key] = button
 	dependencies.add_child(button)
 	var icon := TextureRect.new()
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tool_icons[key] = icon
 	dependencies.add_child(icon)
+
+
+func install_hint(key: String) -> String:
+	if OS.get_name() != "Windows" and key in ["python", "compiler"]:
+		return "Choose a trusted system installation."
+	var pkg: Dictionary = tools.packages[key]
+	if tools.states.get(key) == "Update Available" and not tools.alternatives.has(key):
+		pkg = tools.catalog.package(key, tools.catalog.latest[key])
+	var source := "Offline cache only" if tools.catalog.offline else "Cache or " + str(pkg.url).get_slice("/", 2)
+	var check := "SHA-256 checked before extraction."
+	if pkg.has("commit"):
+		check = "Warning: No bundled archive hash. First download checks the SDK commit and API."
+	return "%s · %s\n%s" % [pkg.label, source, check]
 
 
 func _action_state(key: String) -> void:
@@ -337,7 +364,7 @@ func _action_state(key: String) -> void:
 			label = "Fix"
 		"Update Available":
 			var target: Dictionary = tools.packages[key] if tools.alternatives.has(key) else tools.catalog.package(key, tools.catalog.latest[key])
-			label = "Update to " + str(target.label).get_slice(" ", 1)
+			label = "Rename folder" if tools.needs_folder_rename(key) else "Update to " + str(target.label).get_slice(" ", 1)
 		"Checking", "Downloading", "Unpacking":
 			label = state + "…"
 	button.text = label
@@ -345,6 +372,8 @@ func _action_state(key: String) -> void:
 	button.disabled = busy or not tools.can_install(key)
 	button.mouse_default_cursor_shape = Control.CURSOR_ARROW if button.disabled else Control.CURSOR_POINTING_HAND
 	button.accessibility_description = DEPS[key] + " · " + state
+	button.set_meta("hint_icon", rows[key].get_icon(0))
+	button.set_meta("hint", install_hint(key))
 	var dark := dependencies.get_theme_color("font_color").get_luminance() > 0.45
 	var palette := [Color("243849"), Color("89c5ff")] if dark else [Color("dbeeff"), Color("165a95")]
 	if state == "Downloaded":
@@ -995,7 +1024,7 @@ func _create_window() -> void:
 		if frame:
 			frame.border_color = EditorInterface.get_editor_theme().get_color("base_color", "Editor").darkened(0.42)
 			window.add_theme_stylebox_override(part, frame)
-	window.title = "NativeC++  ·  0.1.9.7"
+	window.title = "NativeC++  ·  0.1.9.8"
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().accessibility_description = "Close this window without stopping the build."
 	window.exclusive = false

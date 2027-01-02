@@ -7,6 +7,8 @@ var live_updates := 0
 var previous_count := 0
 var delay := 1.0
 var plugin
+var pending_rows := ["python", "compiler", "sdk", "scons"]
+var installing := ""
 
 
 func _find_plugin(parent: Node) -> Node:
@@ -33,6 +35,9 @@ func _process(delta: float) -> void:
 			plugin.catalog.cache = OS.get_environment("CPP_TEST_CACHE")
 			plugin.view.offline.button_pressed = OS.get_environment("CPP_TEST_OFFLINE") == "1"
 			plugin._open()
+			if not plugin.catalog.offline:
+				# Headless tests cannot review unpinned upstream commits.
+				plugin._select_version("sdk", "default")
 			if OS.get_environment("CPP_TEST_OLDER") == "1":
 				for key in ["sdk", "scons"]:
 					var menu: PopupMenu = plugin.view.version_buttons[key].get_popup()
@@ -72,19 +77,22 @@ func _process(delta: float) -> void:
 						get_tree().quit(14)
 						return
 			phase = 6
-		6, 7, 8:
+		6:
 			if plugin.busy or not plugin.audits.is_empty():
 				return
-			if phase < 8:
-				var dep := "sdk" if phase == 6 else "scons"
-				if plugin.view.rows[dep].get_metadata(1) in ["Downloaded", "Update Available"] and plugin.tools.folders.get(dep, "") != "":
-					phase += 1
+			if installing != "" and plugin.tools.folders.get(installing, "") == "":
+				push_error(plugin.view.status.text + "\n" + plugin.view.output.text)
+				get_tree().quit(29)
+				return
+			if not pending_rows.is_empty():
+				var dep: String = pending_rows.pop_front()
+				if plugin.tools.states.get(dep) in ["Downloaded", "Update Available"] and plugin.tools.folders.get(dep, "") != "":
 					return
 				if not plugin.view.build_button.disabled:
 					get_tree().quit(25)
 					return
+				installing = dep
 				plugin.view.actions[dep].pressed.emit()
-				phase += 1
 				return
 			var sdk_path: String = plugin.tools.folders.sdk
 			var original: String = plugin.tools.selected_versions.sdk

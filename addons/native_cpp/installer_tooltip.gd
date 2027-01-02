@@ -64,7 +64,7 @@ func show_button() -> void:
 	if source and get_window().visible and source.is_visible_in_tree():
 		var icon := source.icon
 		if not icon:
-			icon = source.get_child(0).get_child(0).texture
+			icon = source.get_meta("hint_icon") if source.has_meta("hint_icon") else source.get_child(0).get_child(0).texture
 		display(source.get_meta("hint"), icon)
 
 

@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from urllib.parse import urlsplit
 import zipfile
 
 HERE = Path(__file__).resolve().parent
@@ -31,7 +32,35 @@ COMPILER_FILES = ("bin/g++.exe", "bin/gcc.exe", "bin/ar.exe")
 
 
 def linked(path):
-    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+    try:
+        return path.is_symlink() or (os.name == "nt" and getattr(path.lstat(), "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT)
+    except FileNotFoundError:
+        return False
+
+
+def safe_component(name):
+    return (isinstance(name, str) and bool(name) and not name.endswith((" ", "."))
+            and not re.search(r'[<>:"/\\|?*\x00-\x1f]', name)
+            and not re.fullmatch(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", name.split(".")[0].rstrip(), re.I))
+
+
+def validate_source(name, package):
+    url = package["url"]
+    sources = {
+        "sdk": ("https://codeload.github.com/godotengine/godot-cpp/zip/",),
+        "scons": ("https://files.pythonhosted.org/packages/",),
+        "compiler": tuple(f"https://github.com/{repo}/releases/download/" for repo in
+                          ("brechtsanders/winlibs_mingw", "mstorsjo/llvm-mingw", "skeeto/w64devkit")),
+        "python": ("https://www.python.org/ftp/python/",),
+    }
+    if (not url.startswith(sources[name]) or not safe_component(url.split("/")[-1])
+            or any(c in url for c in ("?", "#", "\\", "/../", "%", "\r", "\n"))):
+        raise ValueError(f"Blocked unexpected {name} download source.")
+    for field in ("folder", "archive_root", "project_folder"):
+        if field in package and not safe_component(package[field]):
+            raise ValueError(f"Unsafe {name} {field}.")
+    if not re.fullmatch("[0-9a-fA-F]{64}", package.get("sha256", "")):
+        raise ValueError(f"Missing or invalid {name} checksum.")
 
 
 def digest(path):
@@ -87,13 +116,15 @@ def extract(archive, target, check, sdk_root=None):
         if shutil.disk_usage(target).free < size + 32 * MIB:
             raise OSError(f"Insufficient space to unpack {archive.name}.")
         root = target.resolve()
+        seen = set()
         for i in entries:
             check()
-            parts = i.filename.rstrip("/").split("/")
-            if ("\\" in i.filename or ":" in i.filename or
-                    any(p in ("", ".", "..") or p.endswith((" ", ".")) for p in parts)
-                    or stat.S_ISLNK(i.external_attr >> 16)):
+            parts = i.filename.removesuffix("/").split("/")
+            identity = "/".join(parts).casefold() if WIN else "/".join(parts)
+            if (identity in seen or i.orig_filename != i.filename or i.flag_bits & 1
+                    or not all(map(safe_component, parts)) or stat.S_ISLNK(i.external_attr >> 16)):
                 raise ValueError(f"Unsafe archive entry: {i.filename}")
+            seen.add(identity)
             if sdk_root:
                 # Strip the commit-labelled wrapper BEFORE creating any path.
                 # The upstream test project includes deeply nested macOS frameworks.
@@ -117,8 +148,12 @@ def extract(archive, target, check, sdk_root=None):
 
 class SecureRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not newurl.lower().startswith("https://"):
-            raise ValueError("Refusing a non-HTTPS redirect.")
+        target = urlsplit(newurl)
+        allowed = {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com",
+                   "github-releases.githubusercontent.com", "files.pythonhosted.org", "codeload.github.com"}
+        if (target.scheme != "https" or target.hostname not in allowed or target.username is not None
+                or target.port not in (None, 443) or "\\" in newurl):
+            raise ValueError("Blocked redirect to an unapproved download server.")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -215,28 +250,50 @@ class Job:
 
     def archive(self, name):
         package = self.packages[name]
+        validate_source(name, package)
         url = package["url"]
+        limit = (420 if name == "compiler" else 240) * MIB
         filename = package["folder"] + ".zip" if name == "sdk" else url.split("/")[-1]
         path = self.opt.cache / filename
-        if path.is_symlink():
+        if linked(path):
             raise ValueError(f"Refusing linked package: {path}")
         commit = package.get("commit") if name == "sdk" else None
         stamp = path.with_suffix(".zip.sha256")
-        expected = package["sha256"]
+        expected = package["sha256"].lower()
         if commit:
             if not re.fullmatch("[0-9a-f]{40}", commit) or url != "https://codeload.github.com/godotengine/godot-cpp/zip/" + commit:
                 raise ValueError("Unexpected SDK source")
+            if linked(stamp):
+                raise ValueError("Refusing linked SDK checksum.")
             expected = stamp.read_text("ascii").strip() if stamp.is_file() else ""
         if path.exists():
             self.say(f"Verifying {filename}")
-            if retry_busy(lambda: digest(path)) == expected:
+            if path.stat().st_size <= limit and retry_busy(lambda: digest(path)) == expected:
+                self.say(f"Verified cached SHA-256 for {filename}")
                 self.origin = "From cache"
                 return path
             if self.opt.offline:
                 raise ValueError(f"Checksum mismatch for {path}. Disable Offline to download a fresh copy.")
             self.say("Cached checksum mismatch. Fetching a verified replacement.")
+        elif expected and not commit:
+            for previous in getattr(self.opt, "previous_cache", ()):
+                old = previous / filename
+                if linked(previous) or linked(old) or not old.is_file() or old.stat().st_size > limit:
+                    continue
+                self.check()
+                with tempfile.TemporaryDirectory(dir=self.opt.cache) as temp:
+                    candidate = Path(temp) / filename
+                    shutil.copyfile(old, candidate)
+                    if digest(candidate) != expected:
+                        self.say(f"Warning: Ignored damaged legacy archive {old}")
+                        continue
+                    self.check()
+                    retry_busy(lambda: candidate.replace(path))
+                self.say(f"Verified and reused {filename} from the previous cache.")
+                self.origin = "From cache"
+                return path
         if self.opt.offline:
-            raise FileNotFoundError(f"Offline mode requires {path}")
+            raise FileNotFoundError(f"Offline mode requires {path}. Turn off Offline or add this archive.")
         self.event("Downloading")
         self.say(f"Getting {filename} from {url.split('/')[2]}")
         opener = urllib.request.build_opener(SecureRedirect())
@@ -248,15 +305,20 @@ class Job:
                 if response.status != 200:
                     raise OSError(f"HTTP {response.status} for {filename}")
                 length = int(response.headers.get("Content-Length", "0"))
+                if length < 0 or length > limit:
+                    raise ValueError("Download exceeds package size limit.")
+                if length and shutil.disk_usage(self.opt.cache).free < length + 32 * MIB:
+                    raise OSError("Insufficient cache space. Free disk space and retry.")
                 total = 0
                 while block := response.read(256 * 1024):
                     self.check()
                     total += len(block)
-                    if total > (420 if name == "compiler" else 240) * MIB:
+                    if total > limit:
                         raise ValueError("Download exceeds package size limit.")
                     out.write(block)
-                    if total % (8 * MIB) == 0:
-                        self.say(f"  {total // MIB} MiB downloaded")
+                    if total // (8 * MIB) != (total - len(block)) // (8 * MIB):
+                        progress = f" ({total * 100 // length}%)" if length else ""
+                        self.say(f"  {total // MIB} MiB downloaded{progress}")
                 if length and length != total:
                     raise OSError("Incomplete download. Retry setup.")
             actual = digest(temp_file)
@@ -264,7 +326,10 @@ class Job:
                 with zipfile.ZipFile(temp_file) as archive:
                     if archive.comment != commit.encode("ascii"):
                         raise ValueError("Unexpected SDK commit")
-                    api = archive.read(package["folder"] + "/gdextension/extension_api.json")
+                    info = archive.getinfo(package["folder"] + "/gdextension/extension_api.json")
+                    if info.file_size > 32 * MIB:
+                        raise ValueError("Unexpected SDK API size.")
+                    api = archive.read(info)
                     if hashlib.sha256(api).hexdigest() != package["api_sha256"]:
                         raise ValueError("Unexpected SDK API")
                 if not expected:
@@ -277,6 +342,7 @@ class Job:
         finally:
             with contextlib.suppress(OSError):
                 temp_file.unlink(missing_ok=True)
+        self.say(f"Verified {filename}  SHA-256 {actual}")
         self.origin = "Downloaded " + time.strftime("%H:%M:%S")
         self.event("Downloaded", self.origin)
         return path
@@ -425,6 +491,160 @@ class Job:
         finally:
             script.unlink(missing_ok=True)
 
+    def replace_compiler(self, folder, probe):
+        root = folder.parent
+        if (not WIN or self.opt.only != "compiler" or folder.name.lower() != "bin"
+                or not folder.is_absolute() or root == root.parent or linked(root) or linked(folder)
+                or root.resolve() != root or not self.packages["compiler"].get("expected")):
+            raise ValueError("Choose a dedicated, unlinked Windows GCC installation.")
+        # System package managers and mixed tool directories own their own files.
+        allowed = {"bin", "include", "lib", "libexec", "share", "etc", "licenses",
+                   "x86_64-w64-mingw32", "i686-w64-mingw32", "version_info.txt",
+                   "mingwvars.bat", "build-mingw64.sh", "test-mingw64.sh",
+                   "test-mingw64.bat", ".gdignore"}
+
+        def snapshot():
+            if (linked(root) or linked(folder) or not (root / "x86_64-w64-mingw32").is_dir()
+                    or any(p.name.lower() not in allowed or linked(p) for p in root.iterdir())
+                    or any(linked(root / name) for name in COMPILER_FILES)):
+                raise ValueError("This folder contains shared or unknown files. Choose a separate GCC download.")
+            return root.stat().st_ino, [digest(root / name) for name in COMPILER_FILES]
+
+        return self.replace_installation(
+            "compiler", root, COMPILER_FILES, snapshot,
+            lambda path: probe(path / "bin", self.origin)
+        ) / "bin"
+
+    def replace_installation(self, name, root, required, snapshot, verify):
+        before = snapshot()
+        package = self.packages[name]
+        folder_name = package["folder"]
+        if name == "sdk" and root.parent != self.opt.cache:
+            folder_name = "godot-cpp-" + package["label"].split()[-1]
+        if not safe_component(folder_name):
+            raise ValueError("Invalid installation folder name.")
+        base = root.parent / folder_name
+        dest = base
+        for number in range(2, 10000):
+            if dest == root or (not dest.exists() and not linked(dest)):
+                break
+            dest = base.with_name(f"{base.name}-{number}")
+        else:
+            raise ValueError("Too many copies. Choose another folder.")
+        with tempfile.TemporaryDirectory(prefix=".nativecpp-", dir=root.parent) as temp:
+            candidate = Path(temp) / "candidate"
+            self.install(name, candidate, required)
+            if (root / ".gdignore").is_file():
+                (candidate / ".gdignore").touch()
+            if not verify(candidate):
+                raise ValueError(f"The new {name} failed verification. Original preserved.")
+            self.check()
+            if snapshot() != before:
+                raise ValueError(f"{name} changed during installation. Rescan and retry.")
+            previous = root.with_name(root.name + ".previous-" + Path(temp).name)
+            try:
+                retry_busy(lambda: root.rename(previous))
+            except PermissionError:
+                self.swap_contents(root, dest, candidate, previous, verify)
+            else:
+                try:
+                    if dest.exists() or linked(dest):
+                        raise FileExistsError(f"Destination already exists: {dest}")
+                    retry_busy(lambda: candidate.rename(dest))
+                    if not verify(dest):
+                        raise ValueError("The replacement failed in its final location.")
+                except BaseException:
+                    try:
+                        if not candidate.exists():
+                            retry_busy(lambda: dest.rename(candidate))
+                        retry_busy(lambda: previous.rename(root))
+                    except OSError as rollback:
+                        raise OSError(f"Could not restore {root}. Original files are in {previous}.") from rollback
+                    raise
+            try:
+                shutil.rmtree(previous)
+            except OSError as error:
+                self.say(f"Warning: Could not fully remove {previous}: {error}")
+        return dest
+
+    def swap_contents(self, root, dest, candidate, previous, verify):
+        self.say(f"Windows could not rename {root}. Trying to move its contents individually.")
+        previous.mkdir()
+        moved, added = [], []
+        promoted = False
+        try:
+            for item in list(root.iterdir()):
+                retry_busy(lambda: item.rename(previous / item.name))
+                moved.append(item.name)
+            if dest == root:
+                for item in list(candidate.iterdir()):
+                    retry_busy(lambda: item.rename(root / item.name))
+                    added.append(item.name)
+            else:
+                if dest.exists() or linked(dest):
+                    raise FileExistsError(f"Destination already exists: {dest}")
+                retry_busy(lambda: candidate.rename(dest))
+                promoted = True
+            if not verify(dest):
+                raise ValueError("The replacement failed in its final location.")
+            if dest != root:
+                try:
+                    retry_busy(root.rmdir)
+                except PermissionError:
+                    if any(root.iterdir()):
+                        raise
+                    self.say(f"Warning: Windows left an empty folder at {root}. The installation moved to {dest}.")
+        except BaseException as error:
+            try:
+                if promoted:
+                    retry_busy(lambda: dest.rename(candidate))
+                for name in reversed(added):
+                    retry_busy(lambda: (root / name).rename(candidate / name))
+                for name in reversed(moved):
+                    retry_busy(lambda: (previous / name).rename(root / name))
+                previous.rmdir()
+            except OSError as rollback:
+                raise OSError(f"Could not restore {root}. Original files are in {previous}.") from rollback
+            if isinstance(error, PermissionError):
+                raise PermissionError(f"Cannot rename or remove {root}. Close programs using it and check folder permissions. The original installation was restored.") from error
+            raise
+
+    def replace_dependency(self, name, root):
+        pkg = self.packages[name]
+        required = pkg["required"]
+        anchor = {"sdk": "gdextension/extension_api.json",
+                  "scons": "SCons/__init__.py", "python": "python.exe"}[name]
+        if (not root.is_absolute() or root == root.parent or root.resolve() != root
+                or linked(root) or not (root / anchor).is_file()
+                or root == self.opt.project or root in self.opt.project.parents):
+            raise ValueError(f"Choose a dedicated {name} installation folder.")
+
+        def snapshot():
+            allowed = {"scons": {"SCons", ".gdignore", "bin"},
+                       "sdk": None, "python": None}[name]
+            entries = list(root.iterdir())
+            if (root.resolve() != root or any(linked(p) or p.name == ".git" for p in entries)
+                    or (allowed and any(p.name not in allowed and not p.name.endswith(".dist-info") for p in entries))
+                    or (name == "python" and (not list(root.glob("python*._pth")) or any(p.is_dir() for p in entries)))):
+                raise ValueError(f"Cannot replace {root}. Choose a dedicated package folder.")
+            return root.stat().st_ino, digest(root / anchor)
+
+        def verify(path):
+            if name == "sdk":
+                self.check_sdk(path)
+            elif name == "scons":
+                self.check_scons(path)
+            else:
+                result = subprocess.check_output(
+                    [str(path / "python.exe"), "-I", "-c",
+                     "import ssl,hashlib,zipfile,platform;print(platform.python_version())"],
+                    stderr=self.log, timeout=15, env=self.env)
+                if "Python " + result.decode().strip() != pkg["label"]:
+                    raise ValueError("Unexpected Python version.")
+            return True
+
+        return self.replace_installation(name, root, required, snapshot, verify)
+
     def compiler(self):
         # A matching target alone does not prove the linker or C++ headers work.
         seen = set()
@@ -454,9 +674,13 @@ class Job:
                     (p / "check.cpp").write_text(
                         '#include <string>\n#include <optional>\nstatic_assert(sizeof(void*) == 8);\n'
                         'int main(){ std::optional<std::string> s("ok"); return s->size()!=2; }\n')
-                    self.run([cxx, "-std=c++17", "check.cpp", "-o", "check.exe"], p, 45)
-                    if not (p / "check.exe").is_file():
-                        raise ValueError("compiler produced no executable")
+                    # Match the extension target. MinGW's executable-only manifest
+                    # can break linking when the compiler path contains spaces.
+                    output = "check.dll" if WIN else "check.exe"
+                    flags = ["-shared"] if WIN else []
+                    self.run([cxx, "-std=c++17", *flags, "check.cpp", "-o", output], p, 45)
+                    if not (p / output).is_file():
+                        raise ValueError("compiler produced no output")
                     subprocess.run([ar, "--version"], check=True, timeout=8, env=self.env,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
             except InterruptedError:
@@ -474,7 +698,7 @@ class Job:
             if expected and label != expected:
                 raise ValueError(f"Unexpected compiler: {label}")
             # SCons sees the same command name (g++) for different toolchains.
-            identity = f"{cxx}|{banner}|{triple}|{tools[0].stat().st_mtime_ns}"
+            identity = f"{tools[0]}|{banner}|{triple}|{tools[0].stat().st_mtime_ns}"
             self.compiler_id = hashlib.sha256(identity.encode()).hexdigest()[:16]
             publish_file(self.opt.job / "compiler.name", label.encode())
             self.say(f"{label}   {cxx}  ({triple})")
@@ -484,9 +708,11 @@ class Job:
         def require_compiler(root):
             selected = probe(root / "bin", "Cache" if self.origin == "Installed" else self.origin)
             if not selected:
-                raise ValueError(f"Cannot run the compiler in {root}.")
+                raise ValueError(f"Cannot run the compiler in {root}. Try a short local path without spaces.")
             return selected
 
+        if getattr(self.opt, "replace_compiler", None):
+            return self.replace_compiler(self.opt.replace_compiler, probe)
         if getattr(self.opt, "compiler_root", None):
             if not WIN:
                 raise ValueError("Select an installed Linux compiler bin directory.")
@@ -611,7 +837,7 @@ class Job:
             raise ValueError("Use Python 3.9+ on x86_64.")
         if not (sys.platform == "linux" or WIN):
             raise ValueError("v0.1 targets Windows and Linux.")
-        if self.active == "python":
+        if self.active == "python" and not (getattr(self.opt, "only", None) == "python" and getattr(self.opt, "replace_dependency", None)):
             label = "Python " + platform.python_version()
             if getattr(self.opt, "python_version", None) and label != self.packages["python"]["label"]:
                 raise ValueError(f"Expected {self.packages['python']['label']}, found {label}.")
@@ -632,6 +858,10 @@ class Job:
         only = getattr(self.opt, "only", None)
         if only:
             safe_dir(self.opt.cache)
+            if getattr(self.opt, "replace_dependency", None) and only in ("python", "sdk", "scons"):
+                self.begin(only)
+                self.verified(self.replace_dependency(only, self.opt.replace_dependency))
+                return
             if only == "sdk" and not self.opt.sdk:
                 raise ValueError("Select an SDK destination.")
             if only != "python":
@@ -659,8 +889,9 @@ def parse_options():
     parser = argparse.ArgumentParser()
     for flag in ("project", "job", "cache", "godot", "compiler"):
         parser.add_argument("--" + flag, type=lambda s: Path(s).absolute(), required=flag != "compiler")
-    for name in ("sdk", "scons", "compiler-root"):
+    for name in ("sdk", "scons", "compiler-root", "replace-compiler", "replace-dependency"):
         parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--previous-cache", type=Path, action="append", default=[])
     parser.add_argument("--install", action="append", default=[], choices=("compiler", "sdk", "scons"))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--only", choices=("python", "compiler", "scons", "sdk"))
@@ -672,7 +903,14 @@ def parse_options():
     if catalog.is_file():
         for key, additions in json.loads(catalog.read_text("utf-8")).items():
             for version, package in additions.items():
-                versions[key].setdefault(version, package)
+                if version in versions[key]:
+                    continue
+                validate_source(key, PACKAGES[key] | package)
+                if key != "python" and "required" in package:
+                    raise ValueError("Release metadata cannot override required files.")
+                if key == "sdk" and not package.get("commit"):
+                    raise ValueError("Missing SDK commit.")
+                versions[key][version] = package
     for key, options in versions.items():
         parser.add_argument("--" + key + "-version", choices=options)
     opt = parser.parse_args()
@@ -683,6 +921,14 @@ def parse_options():
             if key in ("python", "compiler") and not WIN:
                 parser.error("Portable toolchains require Windows x86_64.")
             opt.packages[key] = PACKAGES[key] | options[selection]
+    if opt.only == "python" and opt.replace_dependency:
+        pkg = opt.packages["python"]
+        version = pkg["label"].split()[-1]
+        if not re.fullmatch(r"3\.\d+\.\d+", version):
+            parser.error("Unsupported portable Python version.")
+        tag = "python3" + version.split(".")[1]
+        opt.packages["python"] = pkg | {"required": ["python.exe", tag + ".dll", tag + ".zip",
+                                                        tag + "._pth", "_ssl.pyd", "_hashlib.pyd"]}
     return opt
 
 
