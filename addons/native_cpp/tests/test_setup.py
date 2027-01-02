@@ -3,6 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import io
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -26,6 +27,53 @@ class SetupTests(unittest.TestCase):
         self.opt = SimpleNamespace(job=self.root, cache=self.root, offline=True, project=self.root)
         self.job = installer.Job(self.opt, io.StringIO())
         (self.root / "project.godot").write_text("config_version=5\n")
+
+    def starter(self):
+        shutil.copytree(installer.TEMPLATE, self.stage, dirs_exist_ok=True)
+        api = self.root / "gdextension/extension_api.json"
+        api.parent.mkdir()
+        api.write_text(json.dumps({"classes": [{"name": "Node2D", "inherits": "Node"},
+                                                {"name": "Area2D", "inherits": "Node2D"}]}))
+
+    def test_class_scaffold_preserves_source_and_registration_on_retry(self):
+        self.starter()
+        installer.scaffold_class(self.stage, "MyPlayer", "Area2D", self.root)
+        src = self.stage / "src"
+        self.assertIn("classes/area2d.hpp", (src / "my_player.h").read_text())
+        (src / "my_player.cpp").write_text("// manual edits")
+        installer.scaffold_class(self.stage, "MyPlayer", "Area2D", self.root)
+        installer.scaffold_class(self.stage, "Collectible", "Area2D", self.root)
+        self.assertEqual((src / "my_player.cpp").read_text(), "// manual edits")
+        self.assertEqual((src / "register_types.cpp").read_text().count("GDREGISTER_CLASS(MyPlayer);"), 1)
+        self.assertEqual(json.loads((self.stage / "build_profile.json").read_text())["enabled_classes"].count("Area2D"), 1)
+
+    def test_class_scaffold_rejects_conflicts(self):
+        self.starter()
+        header = self.stage / "src/my_player.h"
+        header.write_text("// keep this")
+        for name, base in [("MyPlayer", "Node"), ("Bad/Path", "Node"), ("Area2D", "Node"),
+                           ("CppHello", "Node"), ("Controller", "Object")]:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                installer.scaffold_class(self.stage, name, base, self.root)
+        self.assertEqual(header.read_text(), "// keep this")
+        self.assertFalse((self.stage / "classes.json").exists())
+
+    def test_class_scaffold_rolls_back_partial_registration(self):
+        self.starter()
+        registry = self.stage / "src/register_types.cpp"
+        before = registry.read_bytes()
+        replace = Path.replace
+
+        def fail_profile(path, dest):
+            if dest.name == "build_profile.json":
+                raise PermissionError("profile locked")
+            return replace(path, dest)
+
+        with patch.object(Path, "replace", fail_profile), self.assertRaises(PermissionError):
+            installer.scaffold_class(self.stage, "MyPlayer", "Area2D", self.root)
+        self.assertEqual(registry.read_bytes(), before)
+        self.assertFalse(list((self.stage / "src").glob("my_player.*")))
+        self.assertFalse((self.stage / "classes.json").exists())
 
     def test_package_versions_are_local_to_one_job(self):
         args = ["setup.py", "--project", str(self.root), "--job", str(self.root),

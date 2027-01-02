@@ -1,0 +1,24 @@
+#pragma once
+
+#include <godot_cpp/classes/@HEADER@.hpp>
+#include <godot_cpp/core/class_db.hpp>
+
+namespace godot {
+class @CLASS@ : public @BASE@ {
+    GDCLASS(@CLASS@, @BASE@)
+
+    bool native_enabled = true;
+
+protected:
+    static void _bind_methods() {
+        ClassDB::bind_method(D_METHOD("set_native_enabled", "enabled"), &@CLASS@::set_native_enabled);
+        ClassDB::bind_method(D_METHOD("is_native_enabled"), &@CLASS@::is_native_enabled);
+        ADD_PROPERTY(PropertyInfo(Variant::BOOL, "native_enabled"), "set_native_enabled", "is_native_enabled");
+    }
+
+public:
+    void set_native_enabled(bool enabled) { native_enabled = enabled; }
+    bool is_native_enabled() const { return native_enabled; }
+    void _ready() override;
+};
+} // namespace godot

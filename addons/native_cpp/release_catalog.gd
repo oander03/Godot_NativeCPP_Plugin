@@ -85,7 +85,7 @@ static func host_error() -> String:
 	if v.major != 4 or v.minor < 5 or OS.has_feature("double"):
 		return "Use a single-precision Godot 4.5 or newer 4.x editor."
 	if OS.get_name() not in ["Windows", "Linux"] or Engine.get_architecture_name() != "x86_64":
-		return "v0.1 supports Windows and Linux x86_64 editors."
+		return "v0.2.0.0 supports Windows and Linux x86_64 editors."
 	return ""
 
 

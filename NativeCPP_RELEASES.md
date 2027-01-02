@@ -2,6 +2,14 @@
 
 Formerly C++ Scripting. Newest version first. Within a version, named revisions appear in the order they shipped.
 
+## 0.2.0.0
+
+- **Scene tree** adds a blue C++ source button beside NativeC++ nodes. Newly built classes can attach in the same editor session using Godot’s extension reload, with restart recovery if the class remains unavailable.
+
+- **Attach Script** now offers C++ in the Language dropdown. Create a class derived from the selected node or reuse a compatible native class. Newly built classes are checked in a separate Godot process before installation.
+- **Scene editing** uses native node types with Inspector properties, undo, redo and detach. A pending attachment can resume after a restart when the saved scene still matches.
+- **Source files** live in `native_game/src`. Open the source from the attachment dialog and optionally rebuild when files change. Games can load the saved scene with only the standard GDExtension installed.
+
 ## 0.1.9.8
 
 - **Dependency updates** list local and cached copies of Python, GCC, godot-cpp and SCons. Updates replace the selected copy and give both local and cached installations a versioned folder name. On Windows, updates can move individual files if the directory rename is denied.

@@ -1,3 +1,11 @@
+# v0.2.0.0 native attachment checks
+
+Tested on Windows x86_64 with Godot 4.8, godot-cpp 4.5 and GCC 16.2.0 in disposable projects. The worker suite passed 39 tests with two platform skips. Both installer layouts and the offline build with custom dependency folders passed. Linux and other editor versions were not run for v0.2.0.0.
+
+The `--attach` smoke test builds a Node2D subclass from the Attach Script dialog and exercises root and child conversion in both orders, reuse, undo, redo and detach. It checks child identity, order, owner, groups, metadata, transforms, unique names, persistent signals and a GDScript reference. After removing the addon, the game loads the saved scene and checks distinct Inspector values and connections. The headless dummy renderer logged a null texture while saving the scene thumbnail. The scene save and reload passed.
+
+The attachment test also builds a second class in the same editor session, checks the Scene tree buttons and loads both classes without the addon. Separate editor checks covered CharacterBody2D, clicking a source button, removing it on detach and confirming a saved target after restart. With build-on-save enabled, a deliberate compiler error left the installed DLL checksum unchanged. Saving the correction triggered a successful build.
+
 # v0.1.9.8 download checks
 
 On Windows x86_64 with Godot 4.8, the dialog checks passed at 1440 x 900 and 800 x 600, including the offline trust choice and rejected release metadata. The Python suite passed 33 tests with two platform skips.

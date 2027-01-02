@@ -1,9 +1,9 @@
 # Godot Native C++ Development Addon — Project Specification and AI Handoff
 
 **Owner:** Owen Anderson  
-**Document status:** Consolidated design brief, not an implementation or a claim that the features already work.  
-**Working name:** Godot Native C++ Scripting / C++ Scripting (final name undecided).  
-**Last updated:** 2026-12-28  
+**Document status:** Design brief with implementation notes in section 0.1. Later sections include proposed features.<br>
+**Plugin name:** NativeC++<br>
+**Last updated:** 2027-01-01<br>
 **Target:** Official, unmodified Godot 4.x using standard GDExtension and official `godot-cpp` bindings.
 
 ## 0. Instructions for future AI collaborators
@@ -22,7 +22,14 @@ Before implementation, verify APIs against the exact selected Godot and godot-cp
 
 ### 0.1 Current state and evidence
 
-The discussion describes a proposed project, not a completed repository. No codebase, plugin binary, build benchmark, test result, supported Godot minor-version matrix, final plugin name, license, or release date has been confirmed here. Code samples are illustrative and must be compiled/tested before being represented as production code. Version numbers below are proposed product milestones, not published releases.
+The addon lives in `addons/native_cpp`. See [release history](NativeCPP_RELEASES.md) and [local test notes](addons/native_cpp/TESTING.md). Roadmap items outside the recorded implementation remain proposals.
+
+#### v0.2.0.0 decisions
+
+- Add C++ to the stock Attach Script Language menu and a Tools command. A native class replaces a single editable built-in node. Its type in the scene is authoritative. The addon uses `native_game/classes.json` to locate generated sources. Neither the index nor the addon is required at runtime.
+- Show a blue C++ source button in the Scene dock for known native classes. Ask Godot to reload the extension when a verified new class is missing from the current session.
+- Generate ordinary headers, source and class registration in the starter project. Check the candidate in a separate Godot process before publishing. For a class that requires editor restart, remember the saved scene digest, node path, base and class. Ask for confirmation again after reopening.
+- Use the editor's Change Type operation and retain the previous node in undo history. The internal method differs between [Godot 4.5](https://github.com/godotengine/godot/blob/4.5-stable/editor/docks/scene_tree_dock.cpp#L2912) and [Godot 4.8](https://github.com/godotengine/godot/blob/4.8-stable/editor/docks/scene_tree_dock.cpp#L3206). Refuse unknown signatures. Decline scripted, inherited, instanced, locked and other unsupported targets. Undo and detach leave source files in place.
 
 ## 1. Product vision and non-negotiables
 
@@ -563,14 +570,14 @@ This is the original proposed milestone sequence with acceptance gates updated t
 
 | Version | Previously discussed theme | Scope and concrete completion gate |
 |---|---|---|
-| v0.1 | Automatic C++ setup | Basic Godot addon; detect/install portable toolchain and godot-cpp; generate a conventional GDExtension skeleton; compile and load one minimal native node; a non-addon developer can run the documented build. |
-| v0.2 | Automatic code generation | Add standard header/source and class-registration scaffolding, build configs, default values, lifecycle callbacks, property/method/signal bindings, C++ includes and IDE build configuration. Generated code compiles without plugin and preserves manual edits. Prototype node replacement feasibility now rather than waiting. |
-| v0.3 | Simplified C++ scripting | Add boilerplate folding / Simplified and Full C++ views or quick actions, EXPORT/ONREADY/SIGNAL/BIND_METHOD concepts expanded into canonical source, remove visual Class:: boilerplate where reliable, automatic include help, typed cross-script sample. No proprietary dialect requirement. |
-| v0.4 | Godot editor integration | File/node association, attach/convert action, automatic node replacement, detach/reversal, Inspector support, scene preservation, compile-on-save and safe error reporting. Test parent-first/child-first and undo/redo. Support explicit restart if registration reload requires one. |
-| v0.5 | Developer experience | Autocomplete, clangd/compile commands, diagnostics/source mappings, native debugging, VS Code integration, optional safe-ref helpers, improved build/reload recovery; optional companion extension. |
-| v1.0 | Production release | Reliable supported-platform packaging/export, documented compatibility matrix, robust conversion and failure handling, repeatable build from clean checkout without addon, clean exported game runs without addon/runtime, regression tests and publication docs. |
+| v0.1.0.0 | Automatic C++ setup | Basic Godot addon; detect/install portable toolchain and godot-cpp; generate a conventional GDExtension skeleton; compile and load one minimal native node; a non-addon developer can run the documented build. |
+| v0.2.0.0 | Godot editor integration | File/node association, attach/convert action, automatic node replacement, detach/reversal, Inspector support, scene preservation, compile-on-save and safe error reporting. Test parent-first/child-first and undo/redo. Support explicit restart if registration reload requires one. |
+| v0.3.0.0 | Automatic code generation | Add standard header/source and class-registration scaffolding, build configs, default values, lifecycle callbacks, property/method/signal bindings, C++ includes and IDE build configuration. Generated code compiles without plugin and preserves manual edits. Prototype node replacement feasibility now rather than waiting. |
+| v0.4.0.0 | Simplified C++ scripting | Add boilerplate folding / Simplified and Full C++ views or quick actions, EXPORT/ONREADY/SIGNAL/BIND_METHOD concepts expanded into canonical source, remove visual Class:: boilerplate where reliable, automatic include help, typed cross-script sample. No proprietary dialect requirement. |
+| v0.5.0.0 | Developer experience | Autocomplete, clangd/compile commands, diagnostics/source mappings, native debugging, VS Code integration, optional safe-ref helpers, improved build/reload recovery; optional companion extension. |
+| v1.0.0.0 | Production release | Reliable supported-platform packaging/export, documented compatibility matrix, robust conversion and failure handling, repeatable build from clean checkout without addon, clean exported game runs without addon/runtime, regression tests and publication docs. |
 
-No separate v0.6–v0.9 definitions were established in the discussion. If needed, use intermediary versions with new explicit decisions, not invented historical milestones.
+No separate v0.6.0.0–v0.9.0.0 definitions were established in the discussion. If needed, use intermediary versions with new explicit decisions, not invented historical milestones.
 
 ### 11.1 Earlier more granular 11-phase implementation order
 

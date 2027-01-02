@@ -18,6 +18,19 @@ func _initialize() -> void:
 			node.free()
 		quit(4)
 		return
+	var args := OS.get_cmdline_user_args()
+	if args.size() == 2:
+		if not ClassDB.class_exists(args[0]) or not ClassDB.can_instantiate(args[0]) or ClassDB.get_parent_class(args[0]) != args[1]:
+			push_error("Missing or incompatible native class " + args[0])
+			node.free()
+			quit(5)
+			return
+		var instance := ClassDB.instantiate(args[0]) as Node
+		if not instance:
+			node.free()
+			quit(6)
+			return
+		instance.free()
 	print("NATIVE_CPP_OK ", node.call(&"greet"))
 	node.free()
 	quit(0)

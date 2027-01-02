@@ -49,6 +49,7 @@ var python_probe := -1
 var update_runner := ""
 var trusted := false
 var prompt: ConfirmationDialog
+var attachment := preload("attachment.gd").new()
 
 
 func _enter_tree() -> void:
@@ -82,12 +83,19 @@ func _enter_tree() -> void:
 	add_child(refresh_timer)
 	refresh_timer.start()
 	add_tool_menu_item(MENU, _request_open)
+	add_child(attachment)
+	attachment.setup(self)
+	view.window.visibility_changed.connect(func():
+		if not view.window.visible and (not busy or only != ""):
+			attachment.cancel()
+	)
 	set_process(false)
 
 
 func _exit_tree() -> void:
 	_stop_audit()
 	remove_tool_menu_item(MENU)
+	remove_tool_menu_item(attachment.MENU)
 	if busy:
 		_cancel()
 	set_process(false)
@@ -99,6 +107,7 @@ func _exit_tree() -> void:
 func _request_open() -> void:
 	var problem := Catalog.host_error()
 	if not problem.is_empty():
+		attachment.cancel()
 		var notice := AcceptDialog.new()
 		notice.title = "NativeC++ compatibility"
 		notice.dialog_text = problem
@@ -155,6 +164,7 @@ func _open() -> void:
 			if not catalog.previous_caches().is_empty():
 				view.append_terminal("\nUse Download to reuse verified archives from your previous cache.")
 	view.show_installer()
+	attachment.setup_ready()
 
 
 func _select_version(key: String, id: String) -> void:
@@ -590,6 +600,8 @@ func _begin(target_key := "") -> void:
 		view.status.text = "Cannot create job folder in " + catalog.cache
 		return
 	only = target_key
+	if only == "":
+		attachment.build_started()
 	elapsed = 0
 	stopping = false
 	next_batch = 0
@@ -809,6 +821,8 @@ func _launch() -> void:
 		args.append_array(["--previous-cache", previous])
 	if only != "":
 		args.append_array(["--only", only])
+	elif not attachment.pending.is_empty():
+		args.append_array(["--node-class", attachment.pending.type, attachment.pending.base])
 
 	# Rebuilds use the checked local toolchain. Only row actions may download packages.
 	if catalog.offline or only == "":
@@ -1000,6 +1014,8 @@ func _register() -> void:
 
 
 func _load_notice(loaded: bool) -> String:
+	if was_loaded:
+		return "Build verified. Restart Godot if the editor still uses the previous build."
 	if downloaded_this_run:
 		return "Restart Godot to load the new build." if loaded else "Reopen the project to load the extension."
 	return "Build verified." if loaded else "Extension not loaded yet."
@@ -1015,6 +1031,17 @@ func _poll_registration() -> void:
 	if not scan_started:
 		scan_started = true
 		fs.scan()
+		return
+	# A filesystem scan discovers new descriptors, but may leave an existing
+	# library loaded. Ask Godot to reload it once before checking the new type.
+	if not attachment.pending.is_empty() and not ClassDB.class_exists(attachment.pending.type):
+		if not was_loaded and elapsed < 3.0:
+			return
+		if was_loaded and not EditorInterface.is_playing_scene() and GDExtensionManager.is_extension_loaded(EXT):
+			var result := GDExtensionManager.reload_extension(EXT)
+			if result != GDExtensionManager.LOAD_STATUS_OK:
+				view.append_terminal("\nGodot could not reload the extension (status %d).\n" % result)
+		_finish("Build verified.")
 		return
 	if was_loaded:
 		_finish(_load_notice(true))
@@ -1061,6 +1088,7 @@ func _clean_messages(directory: String, inspection := false) -> void:
 
 
 func _finish(message: String) -> void:
+	var compiled := phase == Phase.SCANNING and not stopping
 	_steps()
 	if active != "":
 		_state(active, "Unverified", "Cancelled" if stopping else "Failed", (Time.get_ticks_msec() - started) / 1000.0)
@@ -1096,3 +1124,5 @@ func _finish(message: String) -> void:
 		view.append_terminal("\n" + message + "\n")
 	for key in DEPS:
 		_apply_latest(key)
+	if finished == "":
+		attachment.build_finished(compiled)

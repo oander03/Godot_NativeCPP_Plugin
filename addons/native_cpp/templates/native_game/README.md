@@ -35,6 +35,8 @@ Use 64-bit Python 3.9+ with SCons 4.9.1, Git for the first checkout, and a C++17
 
 ## Change the code
 
+Classes created with Attach Script have a header and source file in src. For example, PlayerController uses src/player_controller.h and src/player_controller.cpp. Add gameplay logic to the source and expose Inspector properties in the class binding code. Keep classes.json for the editor addon’s source lookup. SCons compiles src/*.cpp and the game uses the registrations in src/register_types.cpp. Neither requires the editor addon.
+
 Edit src/cpp_hello.cpp to change the greeting. Rebuild and reopen the editor. For a new class, add a header and source under src and register it in src/register_types.cpp. The small build_profile.json limits first-build cost. Add the Godot classes you need to enabled_classes, or use an empty list for full bindings. Clean and rebuild after changing the profile or compiler.
 
 The setup tool verifies that CppHello derives from Node and greet() returns a String. If you remove the example or customize the descriptor, use manual builds. Commit the sources, build profile, descriptor, dependency manifest, README, SConstruct and .gitignore. Build products and downloaded godot-cpp are ignored. Include required third-party notices when shipping a game. Verify export presets and native libraries on each target separately.

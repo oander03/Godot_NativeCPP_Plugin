@@ -174,6 +174,106 @@ def publish_file(path, data):
     retry_busy(lambda: temp.replace(path))
 
 
+def class_filename(name):
+    # Same word boundaries as godot-cpp's generated class headers.
+    words = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", name)
+    words = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", words)
+    return words.replace("2_D", "2D").replace("3_D", "3D").lower()
+
+
+def scaffold_class(root, name, base, sdk):
+    """Add a class to the standard starter without regenerating user source."""
+    if not all(re.fullmatch(r"[A-Z][A-Za-z0-9_]{0,79}", token) and "__" not in token
+               for token in (name, base)):
+        raise ValueError("Use a C++ class name starting with a capital letter.")
+    api = json.loads((sdk / "gdextension/extension_api.json").read_text("utf-8"))
+    classes = {item["name"]: item for item in api["classes"]}
+    parent = base
+    while parent and parent != "Node":
+        parent = classes.get(parent, {}).get("inherits")
+    builtins = {item["name"] for item in api.get("builtin_classes", [])}
+    if parent != "Node" or name in classes or name in builtins or name == "CppHello":
+        raise ValueError(f"Check {name} and its base {base} against the selected SDK.")
+    stem = class_filename(name)
+    if not safe_component(stem):
+        raise ValueError("Choose a different class name.")
+    src = root / "src"
+    registry = src / "register_types.cpp"
+    profile = root / "build_profile.json"
+    index = root / "classes.json"
+    header, source = src / (stem + ".h"), src / (stem + ".cpp")
+    paths = [header, source, registry, profile, index]
+    if any(linked(path) for path in paths):
+        raise ValueError("Cannot scaffold into linked files.")
+    original = {path: path.read_bytes() if path.exists() else None for path in paths}
+    entries = json.loads(original[index] or b"{}")
+    if not isinstance(entries, dict):
+        raise ValueError("Expected an object in classes.json.")
+    if name in entries:
+        if entries[name] == {"base": base, "file": stem} and header.is_file() and source.is_file():
+            return
+        raise ValueError(f"Conflicting or incomplete class {name}. Check classes.json.")
+    if header.exists() or source.exists() or any(other.lower() == name.lower() for other in entries):
+        raise ValueError(f"Files for {name} already exist. Choose a new name.")
+    if not original[registry] or not original[profile]:
+        raise ValueError("The starter needs src/register_types.cpp and build_profile.json.")
+    registration = original[registry].decode("utf-8")
+    include = '#include "cpp_hello.h"'
+    register = "GDREGISTER_CLASS(CppHello);"
+    lines = [line.strip() for line in registration.splitlines()]
+    if (lines.count(include) != 1 or lines.count(register) != 1
+            or registration.count(include) != 1 or registration.count(register) != 1
+            or re.search(rf"\b{re.escape(name)}\b", registration)):
+        raise ValueError("Custom registration detected. Check src/register_types.cpp before adding a class.")
+    newline = "\r\n" if "\r\n" in registration else "\n"
+    registration = registration.replace(include, include + newline + f'#include "{stem}.h"')
+    registration = registration.replace(register, register + newline + f"        GDREGISTER_CLASS({name});")
+    config = json.loads(original[profile])
+    enabled = config.get("enabled_classes")
+    if not isinstance(enabled, list) or base in config.get("disabled_classes", []):
+        raise ValueError("Check enabled_classes in build_profile.json.")
+    entries[name] = {"base": base, "file": stem}
+    files = {}
+    for dest, suffix in ((header, "h"), (source, "cpp")):
+        template = (HERE / "templates" / f"node.{suffix}.txt").read_text("utf-8")
+        files[dest] = (template.replace("@CLASS@", name).replace("@BASE@", base)
+                       .replace("@HEADER@", class_filename(base)).replace("@FILE@", stem)).encode()
+    files[registry] = registration.encode()
+    if base not in enabled:
+        enabled.append(base)
+        files[profile] = (json.dumps(config, indent=4) + "\n").encode()
+    files[index] = (json.dumps(entries, indent=4) + "\n").encode()
+    changed = []
+    with tempfile.TemporaryDirectory(prefix=".classes-", dir=root) as temp:
+        try:
+            for path, data in files.items():
+                if original[path] is None:
+                    with path.open("xb") as output:
+                        try:
+                            output.write(data)
+                            output.flush()
+                        except OSError:
+                            output.close()
+                            path.unlink()
+                            raise
+                    changed.append(path)
+                else:
+                    staged = Path(temp) / path.name
+                    staged.write_bytes(data)
+                    if path.read_bytes() != original[path]:
+                        raise ValueError(f"{path.name} changed. Retry creation.")
+                    staged.replace(path)
+                    changed.append(path)
+        except BaseException:
+            for path in reversed(changed):
+                if path.read_bytes() == files[path]:
+                    if original[path] is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(original[path])
+            raise
+
+
 class Job:
     """One isolated worker invocation, including its environment and progress stream."""
 
@@ -780,6 +880,10 @@ class Job:
     def build(self, root):
         sdk = self.prepare("sdk", root)
         scons = self.prepare("scons", root)
+        if getattr(self.opt, "node_class", None):
+            name, base = self.opt.node_class
+            self.say(f"Preparing {name} : {base} in native_game/src")
+            scaffold_class(root, name, base, sdk)
         (self.opt.job / "building").touch()
         self.say(f"Building template_debug with {self.packages['scons']['label']}.")
         cache = self.opt.cache / "build"
@@ -813,7 +917,7 @@ class Job:
             shutil.copyfile(binary, ext / "bin" / LIB)
             probe_offset = (self.opt.job / "output.log").stat().st_size
             self.run([str(self.opt.godot), "--headless", "--path", str(probe),
-                      "--script", "res://probe.gd"], probe, 60)
+                      "--script", "res://probe.gd", "--", *getattr(self.opt, "node_class", [])], probe, 60)
         self.log.flush()
         with (self.opt.job / "output.log").open("rb") as output:
             output.seek(probe_offset)
@@ -836,7 +940,7 @@ class Job:
         if sys.version_info < (3, 9) or sys.maxsize <= 2**32 or platform.machine().lower() not in ("amd64", "x86_64"):
             raise ValueError("Use Python 3.9+ on x86_64.")
         if not (sys.platform == "linux" or WIN):
-            raise ValueError("v0.1 targets Windows and Linux.")
+            raise ValueError("v0.2.0.0 targets Windows and Linux.")
         if self.active == "python" and not (getattr(self.opt, "only", None) == "python" and getattr(self.opt, "replace_dependency", None)):
             label = "Python " + platform.python_version()
             if getattr(self.opt, "python_version", None) and label != self.packages["python"]["label"]:
@@ -897,6 +1001,7 @@ def parse_options():
     mode.add_argument("--only", choices=("python", "compiler", "scons", "sdk"))
     mode.add_argument("--inspect", action="store_true")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--node-class", nargs=2, default=[], metavar=("NAME", "BASE"))
     versions = json.loads((HERE / "versions.json").read_text("utf-8"))
     known, _ = parser.parse_known_args()
     catalog = known.job / "catalog.json"

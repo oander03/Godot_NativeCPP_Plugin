@@ -1024,7 +1024,7 @@ func _create_window() -> void:
 		if frame:
 			frame.border_color = EditorInterface.get_editor_theme().get_color("base_color", "Editor").darkened(0.42)
 			window.add_theme_stylebox_override(part, frame)
-	window.title = "NativeC++  ·  0.1.9.8"
+	window.title = "NativeC++  ·  0.2.0.0"
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().accessibility_description = "Close this window without stopping the build."
 	window.exclusive = false

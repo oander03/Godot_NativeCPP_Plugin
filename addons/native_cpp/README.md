@@ -1,4 +1,4 @@
-# NativeC++ v0.1.9.8
+# NativeC++ v0.2.0.0
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
@@ -13,7 +13,22 @@ Disable the previous plugin and close Godot. Move its old addon folder outside t
 3. Open **Project → Tools → NativeC++…** in a trusted project. Use each dependency’s action to install, update or repair it. Once all four selected dependencies are ready, click **Build** beside **Close**. This creates or rebuilds the starter and verifies the extension in a separate Godot process. During a build or installation, the same button becomes **Cancel**. Reopen the installer to monitor a running build.
 4. Edit native_game/src/cpp_hello.cpp. Stop the game and choose **Build** in the installer again. If the editor still uses the previous native library, restart Godot.
 
-The first build compiles the bindings. Later builds reuse object files. The tool does not change your current scene. Attaching C++ to an existing node and generating classes are later milestones.
+The first build compiles the bindings. Later builds reuse object files. A regular Build leaves the scene alone.
+
+## Attach C++ to a node
+
+1. Save your scene and stop the game. Select one editable node without a script. Click the Scene dock’s **Attach Script** button, then **Language → C++** in the dialog. You can also use **Project → Tools → Attach / Detach C++ Class…**.
+2. Enter a class name such as `PlayerController` and choose **Build & Attach**. The selected node supplies the base class. For example, a `CharacterBody2D` becomes a `PlayerController` derived from `CharacterBody2D`. To reuse a compatible class, choose **Use** followed by its name. If setup opens with missing dependencies, install them and click **Build**.
+3. Wait for verification. NativeC++ asks Godot to reload the extension when the new class is missing from the running editor. If Godot cannot load it, the original node stays in place. Only restart if prompted, then reopen the saved scene and confirm the attachment. For changed or unsaved scenes, select the node again and choose the compiled class manually.
+4. Check the new type and **Native Enabled** property in the Inspector, then save the scene. Other instances of this class can have different Inspector values. The scene uses the native type directly. It works without the addon when the built GDExtension is present.
+
+Look for the blue **C++** button beside a node in the Scene tree. Hover for the class name or click to open its `.cpp` file. The button appears for classes listed in `native_game/classes.json` and the starter `CppHello` class. It does not change the saved scene.
+
+Open the same Attach Script command on a native node to **Open source** or **Detach**. Detaching restores the built-in base and discards class-specific values. Undo restores the previous node and its values. Scene undo never deletes files or reverses a build.
+
+Generated headers and source files live in `native_game/src`. The addon adds registration to `src/register_types.cpp`, extends `build_profile.json` and records file names in `classes.json`. Keep these files in version control. Edit the C++ in your usual editor. Enable **Build when C++ source files are saved** to watch `.cpp`, `.h` and `.hpp` files directly under `src`. Open NativeC++ and trust the project each session for automatic builds. A failed compile leaves the original node and working library in place. Fix the diagnostic in the build log, then retry attachment. Generated files in an existing project may remain for editing.
+
+Conversion supports ordinary local scene nodes, including the root. Choose the original scene for inherited or instanced nodes. The addon refuses locked nodes, nodes with scripts or internal children, incompatible persistent connections and references nested in arrays or dictionaries. Check custom animations and any code that caches object identities after conversion. The editor action checks Godot’s internal Change Type method and stops if the signature is unfamiliar.
 
 ## Selecting versions
 
@@ -78,9 +93,10 @@ From this addon directory, run the following with Python 3.9+.
 python -B tests/test_setup.py
 python tests/smoke.py --godot "/absolute/path/to/Godot" --dialog
 python tests/smoke.py --godot "/absolute/path/to/Godot"
+python tests/smoke.py --godot "/absolute/path/to/Godot" --attach
 ```
 
-The first command checks the Python worker. The second checks both dialog layouts and catalog behavior offline in disposable projects. The third runs a real build, cancels and retries the initial Python probe, disables and re-enables the plugin, then launches the game after removing the temporary addon. It downloads prerequisites unless you pass **--cache** with a populated directory. Add **--custom-folders** to test external SDK and SCons locations.
+The first command checks the Python worker. The second checks both dialog layouts and catalog behavior offline in disposable projects. The third runs a real build, cancels and retries the initial Python probe, disables and re-enables the plugin, then launches the game after removing the temporary addon. It downloads prerequisites unless you pass **--cache** with a populated directory. Add **--custom-folders** to test external SDK and SCons locations. The fourth command builds a class from Attach Script, tests conversion, undo and detach, and loads the saved scene after removing the addon. It also accepts **--cache**.
 
 ## Dependency status
 
@@ -90,7 +106,7 @@ Hover over an installed path to see it in full. Double-clicking elsewhere in the
 
 Offline stays highlighted while active. Open Project opens native_game after setup or the project root before the first build. Hover over a toolbar button for a short description.
 
-The restart reminder only appears when a run downloads a new package and Godot needs to reload the extension. A cached rebuild can still leave the previous native library in the running editor. If you see the old behavior, reopen the project.
+The running editor may keep a previous native library after a rebuild. If you see the old behavior or the new class is unavailable, reopen the project.
 
 Hover over the left icon for the status. A green check means Downloaded. The muted Downloaded button is disabled. A red cross means Not Found. Download installs that row only. A blue arrow means Update Available. Update switches to the recommended release in the bundled catalog. A yellow exclamation mark means Not Responding. Fix uses a fresh destination and leaves the original files in place. A failed validation stays yellow. These actions do not compile the game.
 
