@@ -77,7 +77,7 @@ func _enter_tree() -> void:
 	var refresh_timer := Timer.new()
 	refresh_timer.wait_time = 300
 	refresh_timer.timeout.connect(func():
-		if view.window.visible and not busy:
+		if view.window.visible and not view.compact_build and not busy:
 			catalog.refresh_catalog()
 	)
 	add_child(refresh_timer)
@@ -85,11 +85,41 @@ func _enter_tree() -> void:
 	add_tool_menu_item(MENU, _request_open)
 	add_child(attachment)
 	attachment.setup(self)
-	view.window.visibility_changed.connect(func():
-		if not view.window.visible and (not busy or only != ""):
-			attachment.cancel()
-	)
+	_register_source_extensions()
 	set_process(false)
+
+
+func _register_source_extensions() -> void:
+	const KEY := "docks/filesystem/textfile_extensions"
+	var settings := EditorInterface.get_editor_settings()
+	if not settings.has_setting(KEY):
+		return
+	var current := str(settings.get_setting(KEY))
+	var extensions := current.split(",", false)
+	var count := extensions.size()
+	for ext in ["cpp", "h", "hpp"]:
+		if ext not in extensions:
+			extensions.append(ext)
+	if extensions.size() != count:
+		settings.set_setting(KEY, ",".join(extensions))
+		_scan_sources.call_deferred()
+
+
+func _scan_sources() -> void:
+	var fs := EditorInterface.get_resource_filesystem()
+	while fs.is_scanning():
+		await get_tree().create_timer(0.2).timeout
+	fs.scan()
+
+
+func build_attachment() -> void:
+	catalog.import_catalog()
+	view.show_build()
+	view.output.clear()
+	_begin()
+	if not busy and not attachment.pending.is_empty():
+		view.append_terminal(view.status.text + "\nCheck installed tools under Project > Tools > NativeC++.\n")
+		attachment.pending.clear()
 
 
 func _exit_tree() -> void:
@@ -107,7 +137,6 @@ func _exit_tree() -> void:
 func _request_open() -> void:
 	var problem := Catalog.host_error()
 	if not problem.is_empty():
-		attachment.cancel()
 		var notice := AcceptDialog.new()
 		notice.title = "NativeC++ compatibility"
 		notice.dialog_text = problem
@@ -164,7 +193,6 @@ func _open() -> void:
 			if not catalog.previous_caches().is_empty():
 				view.append_terminal("\nUse Download to reuse verified archives from your previous cache.")
 	view.show_installer()
-	attachment.setup_ready()
 
 
 func _select_version(key: String, id: String) -> void:
@@ -600,8 +628,6 @@ func _begin(target_key := "") -> void:
 		view.status.text = "Cannot create job folder in " + catalog.cache
 		return
 	only = target_key
-	if only == "":
-		attachment.build_started()
 	elapsed = 0
 	stopping = false
 	next_batch = 0

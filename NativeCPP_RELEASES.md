@@ -2,6 +2,13 @@
 
 Formerly C++ Scripting. Newest version first. Within a version, named revisions appear in the order they shipped.
 
+## 0.2.1.0
+
+- Selecting C++ keeps the native Attach Node Script window open. Build & Attach uses the installed toolchain and shows a compact progress bar and terminal.
+- Incremental builds reuse unchanged object files. New classes omit the empty ready callback and keep Inspector bindings in the source file.
+- C++ buttons appear left of the visibility eye. Godot can browse C++ sources and headers in the FileSystem dock.
+- Removed file polling and the per-dialog build-on-save option. A project-wide toggle is planned for v0.3.0.0.
+
 ## 0.2.0.0
 
 - **Scene tree** adds a blue C++ source button beside NativeC++ nodes. Newly built classes can attach in the same editor session using Godot’s extension reload, with restart recovery if the class remains unavailable.

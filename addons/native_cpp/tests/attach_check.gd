@@ -21,6 +21,16 @@ func _settle() -> void:
 
 func _check() -> void:
 	await get_tree().create_timer(1.0).timeout
+	_open()
+	await _settle()
+	for key in ["python", "compiler", "sdk", "scons"]:
+		if tools.folders.get(key, "") == "":
+			view.actions[key].pressed.emit()
+			await _settle()
+			if tools.folders.get(key, "") == "":
+				_fail("Could not install " + key)
+				return
+	view.window.hide()
 	EditorInterface.open_scene_from_path("res://sample.tscn")
 	await get_tree().create_timer(0.5).timeout
 	var root := EditorInterface.get_edited_scene_root()
@@ -46,32 +56,54 @@ func _check() -> void:
 		return
 	picker.get_popup().index_pressed.emit(picker.item_count - 1)
 	await get_tree().process_frame
-	if not attachment.dialog.visible or stock.visible:
-		_fail("Missing C++ action")
+	if not stock.visible or not attachment.panel.is_visible_in_tree() or stock.get_ok_button().visible:
+		_fail("C++ must use the native window")
 		return
-	if attachment.dialog.size.y > 350 * EditorInterface.get_editor_scale():
-		_fail("Oversized first attachment dialog: " + str(attachment.dialog.size))
+	if not attachment.native_grid or not attachment.language_label.is_visible_in_tree():
+		_fail("C++ must keep the native dialog grid")
+		return
+	for control in attachment.custom_rows:
+		if not control.is_visible_in_tree():
+			_fail("C++ native form rows are missing")
+			return
+	for control in attachment.stock_rows:
+		if control.is_visible_in_tree():
+			_fail("Stock template rows remained in C++ mode")
+			return
+	picker.get_popup().index_pressed.emit(0)
+	if attachment.panel.visible or not stock.get_ok_button().visible:
+		_fail("GDScript form did not return")
+		return
+	if not picker.is_visible_in_tree() or picker.item_count < 2 or picker.get_item_text(picker.item_count - 1) != "C++":
+		_fail("C++ disappeared after GDScript")
+		return
+	for control in attachment.stock_rows:
+		if not control.is_visible_in_tree():
+			_fail("Stock template rows did not return")
+			return
+	picker.get_popup().index_pressed.emit(picker.item_count - 1)
+	attachment.field.text = "Camera2DController"
+	attachment.field.text_changed.emit(attachment.field.text)
+	if attachment.path_field.text != "res://native_game/src/camera2d_controller.cpp":
+		_fail("Incorrect filename preview")
 		return
 	attachment.field.text = "PlayerController"
-	attachment.dialog.confirmed.emit()
-	prompt.hide()
-	prompt.confirmed.emit()
-	await _settle()
-	for key in ["python", "compiler", "sdk", "scons"]:
-		if tools.folders.get(key, "") == "":
-			view.actions[key].pressed.emit()
-			await _settle()
-			if tools.folders.get(key, "") == "":
-				_fail("Could not install " + key)
-				return
+	attachment.field.text_changed.emit(attachment.field.text)
+	attachment.submit.pressed.emit()
+	if not busy or not view.compact_build or view.toolbar.visible or not view.progress.visible:
+		_fail("Missing compact build log")
+		return
+	var close_rect := view.window.get_ok_button().get_global_rect()
+	var window_rect := view.window.get_global_rect()
+	if absf(close_rect.get_center().x - window_rect.get_center().x) > 3:
+		_fail("Close is not centered in the compact build footer")
+		return
 	# Loading the first extension can reload tool scripts and cancel awaits.
 	var timer := Timer.new()
 	timer.wait_time = 0.25
 	timer.timeout.connect(_after_build.bind(timer, root, original, child))
 	add_child(timer)
 	timer.start()
-	if not attachment.pending.is_empty():
-		view.build_button.pressed.emit()
 
 
 func _after_build(timer: Timer, root: Node, original: Node, child: Node) -> void:
@@ -129,6 +161,7 @@ func _after_build(timer: Timer, root: Node, original: Node, child: Node) -> void
 	selection.add_node(child)
 	attachment.choose()
 	attachment.field.text = "HandController"
+	attachment.field.text_changed.emit(attachment.field.text)
 	attachment._submit()
 	var monitor := Timer.new()
 	monitor.wait_time = 0.5
@@ -144,12 +177,20 @@ func _after_reload(monitor: Timer, player: Node) -> void:
 	if player.get_node("Hand").get_class() != "HandController" or player.get("native_enabled"):
 		_fail("Second class did not attach in the same editor session")
 		return
+	var src := EditorInterface.get_resource_filesystem().get_filesystem_path("res://native_game/src")
+	if not src or src.find_file_index("hand_controller.cpp") < 0 or src.find_file_index("hand_controller.h") < 0:
+		_fail("Source files missing from the FileSystem dock")
+		return
 	var buttons := attachment.buttons
 	buttons.refresh()
 	var item := buttons.tree.get_root()
 	var marked := []
 	while item:
 		if item.get_button_by_id(0, buttons.BUTTON) >= 0:
+			var eye := item.get_button_by_id(0, 1)
+			if eye >= 0 and item.get_button_by_id(0, buttons.BUTTON) != eye - 1:
+				_fail("Badge misplaced")
+				return
 			marked.append(item.get_text(0))
 		item = item.get_next_in_tree()
 	if marked != ["World", "Player", "Hand"]:

@@ -1,3 +1,7 @@
+# v0.2.1.0 inline attachment and incremental builds
+
+Windows x86_64, Godot 4.8 and GCC 16.2.0. The attachment smoke test switches between C++ and GDScript inside the original window, checks the filename preview, runs two builds with the compact log, checks the badge order and FileSystem entries, and reloads the saved scene without the addon. The second build compiled only the new class and register_types.cpp. The worker suite passed 39 tests with two platform skips. The installer layouts were exercised at 1440 x 900 and 800 x 600. Linux was not tested.
+
 # v0.2.0.0 native attachment checks
 
 Tested on Windows x86_64 with Godot 4.8, godot-cpp 4.5 and GCC 16.2.0 in disposable projects. The worker suite passed 39 tests with two platform skips. Both installer layouts and the offline build with custom dependency folders passed. Linux and other editor versions were not run for v0.2.0.0.

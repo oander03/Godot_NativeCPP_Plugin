@@ -24,6 +24,12 @@ Before implementation, verify APIs against the exact selected Godot and godot-cp
 
 The addon lives in `addons/native_cpp`. See [release history](NativeCPP_RELEASES.md) and [local test notes](addons/native_cpp/TESTING.md). Roadmap items outside the recorded implementation remain proposals.
 
+#### v0.2.1.0 decisions
+
+- Keep C++ inside the stock Attach Node Script window and show the selected base, class and output path. Build with the installed tools in a compact progress and log view.
+- Reuse project-specific SCons objects across builds. New classes omit empty gameplay callbacks. Keep source edits independent of plugin updates.
+- Expose C++ files in Godot's FileSystem dock and place the C++ source button immediately before the visibility button. Defer project-wide build on save to v0.3.0.0.
+
 #### v0.2.0.0 decisions
 
 - Add C++ to the stock Attach Script Language menu and a Tools command. A native class replaces a single editable built-in node. Its type in the scene is authoritative. The addon uses `native_game/classes.json` to locate generated sources. Neither the index nor the addon is required at runtime.
@@ -571,8 +577,9 @@ This is the original proposed milestone sequence with acceptance gates updated t
 | Version | Previously discussed theme | Scope and concrete completion gate |
 |---|---|---|
 | v0.1.0.0 | Automatic C++ setup | Basic Godot addon; detect/install portable toolchain and godot-cpp; generate a conventional GDExtension skeleton; compile and load one minimal native node; a non-addon developer can run the documented build. |
-| v0.2.0.0 | Godot editor integration | File/node association, attach/convert action, automatic node replacement, detach/reversal, Inspector support, scene preservation, compile-on-save and safe error reporting. Test parent-first/child-first and undo/redo. Support explicit restart if registration reload requires one. |
-| v0.3.0.0 | Automatic code generation | Add standard header/source and class-registration scaffolding, build configs, default values, lifecycle callbacks, property/method/signal bindings, C++ includes and IDE build configuration. Generated code compiles without plugin and preserves manual edits. Prototype node replacement feasibility now rather than waiting. |
+| v0.2.0.0 | Godot editor integration | File/node association, attach/convert action, automatic node replacement, detach/reversal, Inspector support, scene preservation and safe error reporting. Test parent-first/child-first and undo/redo. Support explicit restart if registration reload requires one. |
+| v0.2.1.0 | Native attachment workflow | Inline C++ fields, compact build output, cached objects, source browsing and Scene dock button placement. |
+| v0.3.0.0 | Automatic code generation | Add a project-wide Build on Save toggle for C++ source and header changes. Combine rapid saves, finish pending builds before running from the Godot editor, and report failures. Add standard header/source and class-registration scaffolding, build configs, default values, lifecycle callbacks, property/method/signal bindings, C++ includes and IDE build configuration. Generated code compiles without plugin and preserves manual edits. Prototype node replacement feasibility now rather than waiting. |
 | v0.4.0.0 | Simplified C++ scripting | Add boilerplate folding / Simplified and Full C++ views or quick actions, EXPORT/ONREADY/SIGNAL/BIND_METHOD concepts expanded into canonical source, remove visual Class:: boilerplate where reliable, automatic include help, typed cross-script sample. No proprietary dialect requirement. |
 | v0.5.0.0 | Developer experience | Autocomplete, clangd/compile commands, diagnostics/source mappings, native debugging, VS Code integration, optional safe-ref helpers, improved build/reload recovery; optional companion extension. |
 | v1.0.0.0 | Production release | Reliable supported-platform packaging/export, documented compatibility matrix, robust conversion and failure handling, repeatable build from clean checkout without addon, clean exported game runs without addon/runtime, regression tests and publication docs. |
@@ -588,7 +595,7 @@ The following sequence was also discussed, before mapping phases to version numb
 4. Create C++ scripts/classes from the editor.
 5. Automatic header generation.
 6. Simplified C++ syntax/editor presentation.
-7. Automatic compilation on save.
+7. Project-wide compilation on save (v0.3.0.0).
 8. Autocomplete and error highlighting.
 9. Script attachment to existing nodes (preferred implementation: automatic conversion; true attachment deferred).
 10. Hot reloading.

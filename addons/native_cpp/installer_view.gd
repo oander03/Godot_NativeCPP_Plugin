@@ -25,6 +25,9 @@ const ICON_PATHS := {
 
 var tools: Toolchain
 var busy := false
+var compact_build := false
+var setup_controls: Array[Control] = []
+const TITLE := "NativeC++  ·  0.2.1.0"
 var window := AcceptDialog.new()
 var heading := Label.new()
 var title_icon: TextureRect
@@ -33,6 +36,7 @@ var summary: Label
 var subtitle: Label
 var separator := HSeparator.new()
 var button_icons := {}
+var close_button: Button
 var status: Label
 var output := TextEdit.new()
 var progress := ProgressBar.new()
@@ -76,14 +80,43 @@ func _exit_tree() -> void:
 	window.queue_free()
 
 
+func _build_mode(compact: bool) -> void:
+	if window.visible:
+		window.hide()
+	compact_build = compact
+	for item in setup_controls:
+		item.visible = not compact
+	window.title = "Build C++" if compact else TITLE
+	build_button.visible = busy or not compact
+	if is_instance_valid(close_button):
+		var footer := close_button.get_parent() as HBoxContainer
+		if footer:
+			footer.alignment = HBoxContainer.ALIGNMENT_CENTER if compact else HBoxContainer.ALIGNMENT_BEGIN
+			close_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER if compact else Control.SIZE_SHRINK_END
+
+
+func show_build() -> void:
+	_build_mode(true)
+	_apply_spacing(output.get_parent())
+	var available := EditorInterface.get_base_control().get_viewport_rect().size
+	var size := Vector2(630, 310) * EditorInterface.get_editor_scale()
+	window.min_size = Vector2i.ZERO
+	window.popup_centered(Vector2i(size.min(available * 0.88)))
+
+
 func show_installer() -> void:
+	_build_mode(false)
 	var version := Engine.get_version_info()
 	summary.text = "Godot %d.%d   ·   %s   ·   %s" % [version.major, version.minor, OS.get_name(), Engine.get_architecture_name()]
 	var available := EditorInterface.get_base_control().get_viewport_rect().size
 	var preferred := Vector2(880, 750) * EditorInterface.get_editor_scale()
 	var target := Vector2i(preferred.min(available * 0.88))
 	# Leave room for the log on small displays.
-	var compact := target.y < 570 * EditorInterface.get_editor_scale()
+	var scale := EditorInterface.get_editor_scale()
+	var compact := target.y < 570 * scale
+	var small := target.y < 460 * scale
+	setup_controls[0].visible = not small
+	output.custom_minimum_size.y = 50 if small else 50 * scale
 	var weights := [30, 21, 12, 37] if target.x < 720 * EditorInterface.get_editor_scale() else [30, 18, 12, 40]
 	for col in range(4):
 		dependencies.set_column_expand_ratio(col, weights[col])
@@ -92,11 +125,12 @@ func show_installer() -> void:
 	separator.visible = not compact
 	var spacing := roundi((4 if compact else 8) * EditorInterface.get_editor_scale())
 	for row in rows.values():
-		row.custom_minimum_height = roundi((38 if compact else 48) * EditorInterface.get_editor_scale())
+		row.custom_minimum_height = roundi((32 if small else (38 if compact else 48)) * scale)
 	# Tree adds v_separation below its last item. Keep spacing inside each row.
 	dependencies.add_theme_constant_override("v_separation", 0)
 	dependencies.add_theme_constant_override("inner_item_margin_top", spacing)
 	dependencies.add_theme_constant_override("inner_item_margin_bottom", spacing)
+	_apply_spacing(output.get_parent())
 	window.min_size = target
 	window.popup_centered(target)
 	_refresh_theme()
@@ -111,6 +145,7 @@ func _open_cache() -> void:
 
 func set_busy(value: bool) -> void:
 	busy = value
+	build_button.visible = busy or not compact_build
 	for key in actions:
 		_action_state(key)
 	rescan.disabled = value
@@ -989,10 +1024,14 @@ func _apply_spacing(layout: VBoxContainer) -> void:
 		panel.set_border_width_all(0)
 		panel.corner_radius_top_left = 0
 		panel.corner_radius_top_right = 0
-		panel.border_width_top = gap + ceili(layout.get_child(0).get_combined_minimum_size().y)
+		if layout.get_child(0).visible:
+			panel.border_width_top = gap + ceili(layout.get_child(0).get_combined_minimum_size().y)
 	window.add_theme_stylebox_override("panel", panel)
 	window.add_theme_constant_override("buttons_separation", gap)
-	layout.add_theme_constant_override("separation", roundi((16 if subtitle.visible else 10) * EditorInterface.get_editor_scale()))
+	var spacing := 16 if subtitle.visible else 10
+	if not layout.get_child(0).visible and not compact_build:
+		spacing = 3
+	layout.add_theme_constant_override("separation", roundi(spacing * EditorInterface.get_editor_scale()))
 	separator.add_theme_constant_override("separation", 1)
 	# Avoid adding the theme's internal label margins to the gap.
 	var empty := StyleBoxEmpty.new()
@@ -1024,9 +1063,10 @@ func _create_window() -> void:
 		if frame:
 			frame.border_color = EditorInterface.get_editor_theme().get_color("base_color", "Editor").darkened(0.42)
 			window.add_theme_stylebox_override(part, frame)
-	window.title = "NativeC++  ·  0.2.0.0"
+	window.title = TITLE
 	window.get_ok_button().text = "Close"
 	window.get_ok_button().accessibility_description = "Close this window without stopping the build."
+	close_button = window.get_ok_button()
 	window.exclusive = false
 	EditorInterface.get_base_control().add_child(window)
 	# Wrapped labels initially have zero available width. Keep their transient
@@ -1074,6 +1114,7 @@ func _create_window() -> void:
 	build_button.pressed.connect(build_requested.emit)
 	_make_picker()
 	layout.add_child(separator)
+	setup_controls.assign(layout.get_children())
 	var log_header := HBoxContainer.new()
 	layout.add_child(log_header)
 	log_icon = _section_icon(log_header)

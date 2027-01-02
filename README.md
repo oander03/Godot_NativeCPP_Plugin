@@ -1,4 +1,4 @@
-# NativeC++ v0.2.0.0 for Godot
+# NativeC++ v0.2.1.0 for Godot
 
 Select a node and choose **Attach Script → Language → C++** to create or reuse a native GDExtension class. The scene stores the new node type directly. Keep the compiled extension and its sources when you remove the editor addon.
 
@@ -8,7 +8,7 @@ The editor addon lives in [addons/native_cpp](addons/native_cpp). Godot loads `p
 
 | File | Responsibility |
 | --- | --- |
-| `attachment.gd` | Adds the C++ action, tracks the selected node through a build or restart and watches source changes when enabled. |
+| `attachment.gd` | Provides inline C++ controls in Attach Node Script and tracks the selected node through a build or restart. |
 | `scene_buttons.gd` | Shows clickable C++ source buttons on native nodes in the Scene dock. |
 | `node_conversion.gd` | Checks node compatibility and records the type change, references, connections and selection in editor undo history. |
 | `installer_view.gd` | Creates the dialog, renders dependency state, and emits user actions. |

@@ -68,8 +68,27 @@ func refresh(clear := false) -> void:
 			item.erase_button(0, index)
 			index = -1
 		if index == -1 and type != "":
-			item.add_button(0, icon, BUTTON, false, tip)
+			_insert_badge(item, tip)
 		item = item.get_next_in_tree()
+
+
+func _insert_badge(item: TreeItem, tip: String) -> void:
+	# TreeItem only appends buttons. Preserve the eye and everything after it.
+	var tail := []
+	var visible_icon := tree.get_theme_icon("GuiVisibilityVisible", "EditorIcons")
+	var hidden_icon := tree.get_theme_icon("GuiVisibilityHidden", "EditorIcons")
+	for i in item.get_button_count(0):
+		var texture := item.get_button(0, i)
+		if tail.is_empty() and texture != visible_icon and texture != hidden_icon:
+			continue
+		tail.append([texture, item.get_button_id(0, i), item.is_button_disabled(0, i),
+				item.get_button_tooltip_text(0, i), item.get_button_color(0, i)])
+	for i in tail.size():
+		item.erase_button(0, item.get_button_count(0) - 1)
+	item.add_button(0, icon, BUTTON, false, tip)
+	for button in tail:
+		item.add_button(0, button[0], button[1], button[2], button[3])
+		item.set_button_color(0, item.get_button_count(0) - 1, button[4])
 
 
 func _clicked(item: TreeItem, column: int, id: int, mouse: int) -> void:

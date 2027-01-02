@@ -12,17 +12,24 @@ var stock: ScriptCreateDialog
 var languages: OptionButton
 var picker: OptionButton
 var buttons := preload("scene_buttons.gd").new()
-var dialog: ConfirmationDialog
+var panel: VBoxContainer
+var submit: Button
+var name_label: Label
+var base_field: LineEdit
+var path_field: LineEdit
+var hidden_rows: Array[Control] = []
+var original_disabled := false
 var classes: OptionButton
 var field: LineEdit
 var description: Label
-var watch: CheckBox
 var open_file: Button
 var node: Node
 var pending := {}
-var awaiting_setup := false
-var observed := {}
-var changed := false
+var native_grid: GridContainer
+var native_controls: Array[Control] = []
+var custom_rows: Array[Control] = []
+var stock_rows: Array[Control] = []
+var language_label: Label
 
 
 func setup(host: EditorPlugin) -> void:
@@ -34,49 +41,96 @@ func setup(host: EditorPlugin) -> void:
 	buttons.open_source.connect(_open_source)
 	plugin.scene_changed.connect(buttons._schedule.unbind(1))
 	stock.about_to_popup.connect(_show_languages)
-	if stock.visible:
-		_show_languages()
+	stock.visibility_changed.connect(func():
+		if not stock.visible:
+			_restore_form()
+	)
 	plugin.add_tool_menu_item(MENU, choose)
-	dialog = ConfirmationDialog.new()
-	dialog.dialog_hide_on_ok = false
-	EditorInterface.get_base_control().add_child(dialog)
-	var layout := VBoxContainer.new()
-	dialog.add_child(layout)
+	plugin.scene_changed.connect(_resume.call_deferred)
+	_resume.call_deferred(EditorInterface.get_edited_scene_root())
+	_show_languages()
+
+
+func _row(grid: GridContainer, title: String, control: Control) -> Label:
+	var label := Label.new()
+	label.text = title
+	grid.add_child(label)
+	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(control)
+	return label
+
+
+func _make_form(grid: GridContainer) -> void:
+	native_grid = grid
+	for control in grid.get_children():
+		native_controls.append(control)
+		if control is Label:
+			var index := grid.get_children().find(control)
+			if index + 1 < grid.get_child_count() and grid.get_child(index + 1) == languages:
+				language_label = control
+	for control in grid.get_parent().get_children():
+		if control != grid:
+			stock_rows.append(control)
+	panel = VBoxContainer.new()
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	grid.get_parent().add_child(panel)
+	base_field = LineEdit.new()
+	base_field.editable = false
+	_row(grid, "Inherits:", base_field)
 	classes = OptionButton.new()
-	layout.add_child(classes)
+	classes.fit_to_longest_item = false
+	_row(grid, "Class:", classes)
 	field = LineEdit.new()
-	field.placeholder_text = "C++ class name"
 	field.clear_button_enabled = true
-	layout.add_child(field)
+	name_label = _row(grid, "Name:", field)
+	path_field = LineEdit.new()
+	path_field.editable = false
+	_row(grid, "Path:", path_field)
+	custom_rows.clear()
+	for control in grid.get_children():
+		if control not in native_controls:
+			custom_rows.append(control)
+			control.hide()
 	description = Label.new()
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	# Give the wrapping label a width before the first minimum-height calculation.
-	description.custom_minimum_size = Vector2(430, 72) * EditorInterface.get_editor_scale()
+	description.custom_minimum_size = Vector2(400, 65) * EditorInterface.get_editor_scale()
 	description.size = description.custom_minimum_size
-	layout.add_child(description)
-	watch = CheckBox.new()
-	watch.text = "Build when C++ source files are saved"
-	watch.tooltip_text = "Open NativeC++ and trust the project each session to enable automatic builds."
-	watch.button_pressed = _settings().get_project_metadata(SETTINGS, "watch", false)
-	layout.add_child(watch)
-	watch.toggled.connect(func(enabled):
-		_settings().set_project_metadata(SETTINGS, "watch", enabled)
-		observed = _sources()
-		changed = false
-	)
-	open_file = dialog.add_button("Open source", true, "source")
+	description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	description.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel.add_child(description)
+	open_file = stock.add_button("Open source", true, "source")
 	open_file.pressed.connect(func(): _open_source(_chosen()))
+	submit = stock.add_button("Build & Attach", false, "native_cpp")
+	submit.pressed.connect(_submit)
 	classes.item_selected.connect(_refresh.unbind(1))
 	field.text_changed.connect(_refresh.unbind(1))
 	field.text_submitted.connect(_submit.unbind(1))
-	dialog.confirmed.connect(_submit)
-	var timer := Timer.new()
-	timer.wait_time = 1
-	add_child(timer)
-	timer.timeout.connect(_tick)
-	timer.start()
-	plugin.scene_changed.connect(_resume.call_deferred)
-	_resume.call_deferred(EditorInterface.get_edited_scene_root())
+	panel.hide()
+	open_file.hide()
+	submit.hide()
+
+
+func _restore_form() -> void:
+	if not is_instance_valid(panel):
+		return
+	panel.hide()
+	open_file.hide()
+	submit.hide()
+	for control in custom_rows:
+		control.hide()
+	for control in native_controls:
+		control.show()
+	for control in stock_rows:
+		control.show()
+	hidden_rows.clear()
+	stock.get_ok_button().disabled = original_disabled
+	stock.get_ok_button().show()
+	if is_instance_valid(languages):
+		languages.hide()
+	if is_instance_valid(picker):
+		picker.show()
+		picker.select(languages.selected)
 
 
 # Godot uses the original menu indices to look up registered ScriptLanguages.
@@ -89,6 +143,9 @@ func _show_languages() -> void:
 				break
 		if not languages:
 			return
+		if not languages.get_parent() is GridContainer or not languages.get_parent().get_parent() is VBoxContainer:
+			return
+		_make_form(languages.get_parent())
 		picker = OptionButton.new()
 		picker.custom_minimum_size = languages.custom_minimum_size
 		picker.size_flags_horizontal = languages.size_flags_horizontal
@@ -102,27 +159,32 @@ func _show_languages() -> void:
 		picker.set_item_disabled(i, languages.is_item_disabled(i))
 	picker.add_icon_item(languages.get_theme_icon("CodeEdit", "EditorIcons"), "C++")
 	picker.select(languages.selected)
+	languages.hide()
+	picker.show()
 
 
 func _language_selected(index: int) -> void:
 	if index < languages.item_count:
+		_restore_form()
+		picker.select(index)
 		languages.select(index)
 		languages.item_selected.emit(index)
 		return
-	picker.select(languages.selected)
-	stock.hide()
-	stock.canceled.emit()
-	choose.call_deferred()
+	choose()
+	if not panel.visible:
+		picker.select(languages.selected)
 
 
 func _exit_tree() -> void:
+	_restore_form()
 	if is_instance_valid(languages):
 		languages.show()
 	if is_instance_valid(picker):
 		picker.hide()
 		picker.queue_free()
-	if is_instance_valid(dialog):
-		dialog.queue_free()
+	for control in [panel, open_file, submit]:
+		if is_instance_valid(control):
+			control.queue_free()
 
 
 func _registered(type: String) -> bool:
@@ -181,18 +243,21 @@ func choose() -> void:
 	if problem != "":
 		_message(problem)
 		return
+	if not is_instance_valid(picker):
+		_message("This editor has an unsupported Attach Script layout.")
+		return
 	var base := node.get_class()
 	var index := _index()
 	classes.clear()
 	if ClassDB.class_get_api_type(base) == ClassDB.API_EXTENSION and ClassDB.class_get_api_type(ClassDB.get_parent_class(base)) == ClassDB.API_CORE:
-		dialog.title = "Detach C++ Class"
+		base_field.text = ClassDB.get_parent_class(base)
 		classes.add_item(base)
 		classes.set_item_metadata(0, base)
 	else:
 		if ClassDB.class_get_api_type(base) != ClassDB.API_CORE:
 			_message("Choose a built-in Godot node or a class created by NativeC++.")
 			return
-		dialog.title = "Attach C++ Class to " + node.name
+		base_field.text = base
 		classes.add_item("Create new class derived from " + base)
 		classes.set_item_metadata(0, "")
 		var options := []
@@ -213,8 +278,25 @@ func choose() -> void:
 			suggestion += "Controller"
 		field.text = suggestion
 	classes.select(0)
+	if not stock.visible:
+		stock.config(base, "res://" + str(node.name).to_snake_case())
+		stock.popup_centered()
+	picker.select(languages.item_count)
+	for control in native_controls:
+		if control != language_label:
+			control.hide()
+	languages.hide()
+	picker.show()
+	for control in custom_rows:
+		control.show()
+	for control in stock_rows:
+		control.hide()
+	original_disabled = stock.get_ok_button().disabled
+	stock.get_ok_button().disabled = true
+	stock.get_ok_button().hide()
+	panel.show()
+	submit.show()
 	_refresh()
-	dialog.popup_centered()
 	if field.visible:
 		field.grab_focus()
 		field.select_all()
@@ -224,37 +306,59 @@ func _chosen() -> String:
 	return classes.get_selected_metadata()
 
 
+func _filename(type: String) -> String:
+	# Match the worker's godot-cpp naming rules, including 2D/3D suffixes.
+	var stem := RegEx.create_from_string("(.)([A-Z][a-z]+)").sub(type, "$1_$2", true)
+	stem = RegEx.create_from_string("([a-z0-9])([A-Z])").sub(stem, "$1_$2", true)
+	return stem.replace("2_D", "2D").replace("3_D", "3D").to_lower()
+
+
+func _description(text: String, error := false) -> void:
+	description.text = text
+	var color := Color(0.35, 1.0, 0.35) if not error else EditorInterface.get_editor_theme().get_color("error_color", "Editor")
+	description.add_theme_color_override("font_color", color)
+
+
 func _refresh() -> void:
 	var type := _chosen()
 	var creating := type == ""
 	var detach := type == node.get_class()
 	field.visible = creating
+	name_label.visible = creating
 	var source := _source(type)
+	path_field.text = source
 	open_file.visible = source != "" and FileAccess.file_exists(source)
-	dialog.get_ok_button().disabled = false
+	submit.disabled = false
 	if detach:
-		dialog.ok_button_text = "Detach"
-		description.text = "Restore %s. Class-specific Inspector values will be removed. Undo restores them. Source files stay on disk.\n%s" % [ClassDB.get_parent_class(type), source]
+		submit.text = "Detach"
+		_description("Restore %s. Class-specific Inspector values will be removed. Undo restores them. Source files stay on disk.\n%s" % [ClassDB.get_parent_class(type), source])
 	elif creating:
-		dialog.ok_button_text = "Build & Attach"
+		submit.text = "Build & Attach"
 		var name_text := field.text.strip_edges()
+		var stem := _filename(name_text)
+		path_field.text = SRC + stem + ".cpp"
 		var error := ""
 		if not RegEx.create_from_string("^[A-Z][A-Za-z0-9_]{0,79}$").search(name_text) or "__" in name_text:
 			error = "Start with a capital letter and use letters, digits or single underscores."
 		elif ClassDB.class_exists(name_text) or _index().has(name_text) or name_text == "CppHello":
 			error = "That class already exists. Select an existing class or choose another name."
+		elif FileAccess.file_exists(path_field.text) or FileAccess.file_exists(SRC + stem + ".h"):
+			error = "That source file already exists. Choose another class name."
 		for entry in ProjectSettings.get_global_class_list():
 			if entry["class"] == name_text:
 				error = "A project script already uses that class name."
-		dialog.get_ok_button().disabled = error != ""
-		description.text = error if error != "" else "Create %s in native_game/src and build the extension. The node will change from %s to %s. Save the scene to keep the change." % [name_text, node.get_class(), name_text]
+		submit.disabled = error != ""
+		if error != "":
+			_description(error, true)
+		else:
+			_description("Create %s in native_game/src and build the extension. The node will change from %s to %s. Save the scene to keep the change." % [name_text, node.get_class(), name_text])
 	else:
-		dialog.ok_button_text = "Attach" if _registered(type) else "Build & Attach"
-		description.text = "Replace %s with %s, preserving its children and shared properties.\n%s" % [node.name, type, source]
+		submit.text = "Attach" if _registered(type) else "Build & Attach"
+		_description("Replace %s with %s, preserving its children and shared properties.\n%s" % [node.name, type, source])
 
 
 func _submit() -> void:
-	if dialog.get_ok_button().disabled or plugin.busy:
+	if submit.disabled or plugin.busy:
 		return
 	var issue := Conversion.problem(node)
 	if issue != "":
@@ -266,7 +370,7 @@ func _submit() -> void:
 		var target := str(ClassDB.get_parent_class(type)) if detach else type
 		issue = Conversion.convert(plugin, node, target, detach)
 		if issue == "":
-			dialog.hide()
+			_close_form()
 		else:
 			description.text = issue
 		return
@@ -275,36 +379,13 @@ func _submit() -> void:
 	type = field.text.strip_edges() if type.is_empty() else type
 	pending = {"type":type, "base":node.get_class(), "path":str(root.get_path_to(node)),
 		"scene":scene, "digest":FileAccess.get_sha256(scene) if scene != "" else ""}
-	dialog.hide()
-	awaiting_setup = true
-	plugin._request_open()
-	if is_instance_valid(plugin.prompt) and plugin.prompt.visible:
-		plugin.prompt.canceled.connect(cancel, CONNECT_ONE_SHOT)
+	_close_form()
+	plugin.build_attachment()
 
 
-func cancel() -> void:
-	pending.clear()
-	awaiting_setup = false
-
-
-func setup_ready() -> void:
-	if not awaiting_setup:
-		return
-	awaiting_setup = false
-	while not plugin.audits.is_empty() and not pending.is_empty():
-		await get_tree().create_timer(0.15).timeout
-	if pending.is_empty() or plugin.busy:
-		return
-	if plugin._ready_to_build():
-		plugin._build_project()
-	else:
-		plugin.view.status.text = "Install the missing dependencies, then click Build to attach " + pending.type + "."
-
-
-func build_started() -> void:
-	changed = false
-	if watch.button_pressed:
-		observed = _sources()
+func _close_form() -> void:
+	stock.hide()
+	stock.canceled.emit()
 
 
 func _status(message: String) -> void:
@@ -319,9 +400,6 @@ func build_finished(success: bool) -> void:
 		buttons._schedule()
 	if pending.is_empty():
 		return
-	# Scaffolding itself writes source files. Don't trigger another build.
-	if watch.button_pressed:
-		observed = _sources()
 	var task := pending
 	pending = {}
 	if not success:
@@ -361,32 +439,9 @@ func _resume(root: Node) -> void:
 	selection.clear()
 	selection.add_node(original)
 	choose()
-	if dialog.visible:
+	if panel.visible:
 		for i in classes.item_count:
 			if classes.get_item_metadata(i) == task.type:
 				classes.select(i)
 				_refresh()
 				return
-
-
-func _sources() -> Dictionary:
-	var files := {}
-	if DirAccess.dir_exists_absolute(SRC):
-		for file in DirAccess.get_files_at(SRC):
-			if file.get_extension() in ["cpp", "h", "hpp"]:
-				files[file] = FileAccess.get_sha256(SRC + file)
-	return files
-
-
-func _tick() -> void:
-	if not plugin.trusted or not watch.button_pressed or plugin.busy or dialog.visible or not pending.is_empty() or EditorInterface.is_playing_scene():
-		return
-	var files := _sources()
-	if files != observed:
-		changed = not observed.is_empty()
-		observed = files
-	elif changed and plugin._ready_to_build():
-		changed = false
-		if not plugin.view.window.visible:
-			plugin.view.show_installer()
-		plugin._build_project()

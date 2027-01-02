@@ -581,7 +581,7 @@ class Job:
             source = "SConsignFile(" + ascii(self.signatures.as_posix()) + ")\n" + source
             if 'source=Glob("src/*.cpp"),' in source and 'output = os.environ.get("NATIVE_GAME_OUTPUT", "bin")' in source:
                 source = source.replace('source=Glob("src/*.cpp"),',
-                    'source=[env.SharedObject(target=output + "/" + f.name + env["SHOBJSUFFIX"], source=f) for f in Glob("src/*.cpp")],')
+                    f'source=[env.SharedObject(target={ascii(self.objects.as_posix())} + "/" + f.name + env["SHOBJSUFFIX"], source=f) for f in Glob("src/*.cpp")],')
         with tempfile.NamedTemporaryFile(dir=root, prefix=".cpp-build-", suffix=".tmp",
                                          delete=False, mode="w", encoding="utf-8") as stream:
             script = Path(stream.name)
@@ -769,20 +769,22 @@ class Job:
                 if (triple != targets[1] or not triple.startswith("x86_64-") or not
                         (("mingw" in triple or "windows-gnu" in triple) if WIN else "linux" in triple)):
                     raise ValueError(f"incompatible targets {targets}")
-                with tempfile.TemporaryDirectory(dir=self.opt.job) as temp:
-                    p = Path(temp)
-                    (p / "check.cpp").write_text(
-                        '#include <string>\n#include <optional>\nstatic_assert(sizeof(void*) == 8);\n'
-                        'int main(){ std::optional<std::string> s("ok"); return s->size()!=2; }\n')
-                    # Match the extension target. MinGW's executable-only manifest
-                    # can break linking when the compiler path contains spaces.
-                    output = "check.dll" if WIN else "check.exe"
-                    flags = ["-shared"] if WIN else []
-                    self.run([cxx, "-std=c++17", *flags, "check.cpp", "-o", output], p, 45)
-                    if not (p / output).is_file():
-                        raise ValueError("compiler produced no output")
-                    subprocess.run([ar, "--version"], check=True, timeout=8, env=self.env,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+                # An explicit installed compiler is about to compile and link the actual extension.
+                if not (getattr(self.opt, "node_class", None) and self.opt.compiler):
+                    with tempfile.TemporaryDirectory(dir=self.opt.job) as temp:
+                        p = Path(temp)
+                        (p / "check.cpp").write_text(
+                            '#include <string>\n#include <optional>\nstatic_assert(sizeof(void*) == 8);\n'
+                            'int main(){ std::optional<std::string> s("ok"); return s->size()!=2; }\n')
+                        # Match the extension target. MinGW's executable-only manifest
+                        # can break linking when the compiler path contains spaces.
+                        output = "check.dll" if WIN else "check.exe"
+                        flags = ["-shared"] if WIN else []
+                        self.run([cxx, "-std=c++17", *flags, "check.cpp", "-o", output], p, 45)
+                        if not (p / output).is_file():
+                            raise ValueError("compiler produced no output")
+                        subprocess.run([ar, "--version"], check=True, timeout=8, env=self.env,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
             except InterruptedError:
                 raise
             except (ValueError, OSError, subprocess.SubprocessError, RuntimeError) as error:
@@ -889,6 +891,9 @@ class Job:
         cache = self.opt.cache / "build"
         safe_dir(cache)
         project_id = hashlib.sha256(os.fsencode(self.opt.project.resolve())).hexdigest()[:20]
+        # Keep incremental objects between runs, while staging every candidate library.
+        self.objects = cache / project_id
+        safe_dir(self.objects)
         self.signatures = cache / (project_id + ".dblite")
         with tempfile.TemporaryDirectory(prefix=".cpp-", dir=root) as temp:
             self.compile_and_verify(root, sdk, scons, Path(temp))
@@ -940,7 +945,7 @@ class Job:
         if sys.version_info < (3, 9) or sys.maxsize <= 2**32 or platform.machine().lower() not in ("amd64", "x86_64"):
             raise ValueError("Use Python 3.9+ on x86_64.")
         if not (sys.platform == "linux" or WIN):
-            raise ValueError("v0.2.0.0 targets Windows and Linux.")
+            raise ValueError("v0.2.1.0 targets Windows and Linux.")
         if self.active == "python" and not (getattr(self.opt, "only", None) == "python" and getattr(self.opt, "replace_dependency", None)):
             label = "Python " + platform.python_version()
             if getattr(self.opt, "python_version", None) and label != self.packages["python"]["label"]:

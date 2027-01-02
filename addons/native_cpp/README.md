@@ -1,4 +1,4 @@
-# NativeC++ v0.2.0.0
+# NativeC++ v0.2.1.0
 
 A Godot editor tool by Owen Anderson for setting up a standard GDExtension. The addon uses GDScript for the editor and a Python worker for package installation and builds. Your game runs native C++.
 
@@ -18,15 +18,18 @@ The first build compiles the bindings. Later builds reuse object files. A regula
 ## Attach C++ to a node
 
 1. Save your scene and stop the game. Select one editable node without a script. Click the Scene dock’s **Attach Script** button, then **Language → C++** in the dialog. You can also use **Project → Tools → Attach / Detach C++ Class…**.
-2. Enter a class name such as `PlayerController` and choose **Build & Attach**. The selected node supplies the base class. For example, a `CharacterBody2D` becomes a `PlayerController` derived from `CharacterBody2D`. To reuse a compatible class, choose **Use** followed by its name. If setup opens with missing dependencies, install them and click **Build**.
+   The C++ choice keeps the stock Attach Node Script window and replaces only its script fields with native-style Inherits, Class, Name and Path rows.
+2. Enter a class name such as `PlayerController` and choose **Build & Attach**. The selected node supplies the base class. For example, a `CharacterBody2D` becomes a `PlayerController` derived from `CharacterBody2D`. To reuse a compatible class, choose **Use** followed by its name. Build & Attach shows progress and the compiler log. It runs local project code, so use it only in trusted projects. For missing tools, open the NativeC++ installer separately, install them and retry.
 3. Wait for verification. NativeC++ asks Godot to reload the extension when the new class is missing from the running editor. If Godot cannot load it, the original node stays in place. Only restart if prompted, then reopen the saved scene and confirm the attachment. For changed or unsaved scenes, select the node again and choose the compiled class manually.
 4. Check the new type and **Native Enabled** property in the Inspector, then save the scene. Other instances of this class can have different Inspector values. The scene uses the native type directly. It works without the addon when the built GDExtension is present.
 
-Look for the blue **C++** button beside a node in the Scene tree. Hover for the class name or click to open its `.cpp` file. The button appears for classes listed in `native_game/classes.json` and the starter `CppHello` class. It does not change the saved scene.
+Look for the blue **C++** button immediately left of the visibility eye in the Scene tree. Hover for the class name or click to open its `.cpp` file. The button appears for classes listed in `native_game/classes.json` and the starter `CppHello` class. It does not change the saved scene.
 
 Open the same Attach Script command on a native node to **Open source** or **Detach**. Detaching restores the built-in base and discards class-specific values. Undo restores the previous node and its values. Scene undo never deletes files or reverses a build.
 
-Generated headers and source files live in `native_game/src`. The addon adds registration to `src/register_types.cpp`, extends `build_profile.json` and records file names in `classes.json`. Keep these files in version control. Edit the C++ in your usual editor. Enable **Build when C++ source files are saved** to watch `.cpp`, `.h` and `.hpp` files directly under `src`. Open NativeC++ and trust the project each session for automatic builds. A failed compile leaves the original node and working library in place. Fix the diagnostic in the build log, then retry attachment. Generated files in an existing project may remain for editing.
+Generated headers and source files live in `native_game/src`. The addon adds registration to `src/register_types.cpp`, extends `build_profile.json` and records file names in `classes.json`. Keep these files in version control. Godot lists these files in the FileSystem dock. The plugin adds cpp, h and hpp to the editor-wide Textfile Extensions list and preserves existing entries. New classes keep Inspector bindings in the source file and have no default gameplay callbacks. Add the callbacks your node needs and guard gameplay code against running in the editor.
+
+Build manually after editing. Project-wide build on save is planned for v0.3.0.0. A failed compile leaves the original node and working library in place. Fix the diagnostic in the build log, then retry attachment. Generated files in an existing project may remain for editing.
 
 Conversion supports ordinary local scene nodes, including the root. Choose the original scene for inherited or instanced nodes. The addon refuses locked nodes, nodes with scripts or internal children, incompatible persistent connections and references nested in arrays or dictionaries. Check custom animations and any code that caches object identities after conversion. The editor action checks Godot’s internal Change Type method and stops if the signature is unfamiliar.
 

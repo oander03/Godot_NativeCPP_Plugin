@@ -331,7 +331,10 @@ func _test_feedback() -> bool:
 	var initial := view.tip.position
 	motion.position.x += 10
 	view.dependencies.gui_input.emit(motion)
-	if not view.tip.visible or view.tip.position != initial + Vector2(10, 0):
+	# At high DPI a long path can already reach the window's right margin.
+	var right := roundf(view.window.size.x - view.tip.size.x - roundf(6 * EditorInterface.get_editor_scale()))
+	var expected := Vector2(minf(initial.x + 10, right), initial.y)
+	if not view.tip.visible or view.tip.position != expected:
 		return false
 	motion.position = view.dependencies.get_item_area_rect(view.rows.scons, 3).get_center()
 	tools.folders.scons = ""

@@ -1,12 +1,9 @@
 #include "@FILE@.h"
 
-#include <godot_cpp/classes/engine.hpp>
-
 using namespace godot;
 
-void @CLASS@::_ready() {
-    if (Engine::get_singleton()->is_editor_hint() || !is_native_enabled()) {
-        return;
-    }
-    // Initialize gameplay here.
+void @CLASS@::_bind_methods() {
+    ClassDB::bind_method(D_METHOD("set_native_enabled", "enabled"), &@CLASS@::set_native_enabled);
+    ClassDB::bind_method(D_METHOD("is_native_enabled"), &@CLASS@::is_native_enabled);
+    ADD_PROPERTY(PropertyInfo(Variant::BOOL, "native_enabled"), "set_native_enabled", "is_native_enabled");
 }
